@@ -9,6 +9,8 @@ use eframe::egui::{
     Stroke, TextFormat, Ui, text::LayoutJob, vec2,
 };
 mod chrome;
+mod envs;
+pub use envs::{EnvDraft, Row};
 
 use egui_phosphor::regular as ic;
 use fuzzy_matcher::FuzzyMatcher;
@@ -26,9 +28,11 @@ pub enum Page {
     Prompt,
     Shell,
     Appearance,
+    Envs,
 }
 impl Page {
-    pub const ALL: [Page; 6] = [Page::Sessions, Page::Projects, Page::Ports, Page::Prompt, Page::Shell, Page::Appearance];
+    /// In Ctrl 1-7 order. Envs is last so the older shortcuts keep their numbers.
+    pub const ALL: [Page; 7] = [Page::Sessions, Page::Projects, Page::Ports, Page::Prompt, Page::Shell, Page::Appearance, Page::Envs];
     pub fn label(self) -> &'static str {
         match self {
             Page::Sessions => "Sessions",
@@ -37,6 +41,7 @@ impl Page {
             Page::Prompt => "Prompt",
             Page::Shell => "Shell",
             Page::Appearance => "Appearance",
+            Page::Envs => "Envs",
         }
     }
     pub fn icon(self) -> &'static str {
@@ -47,6 +52,7 @@ impl Page {
             Page::Prompt => ic::TERMINAL,
             Page::Shell => ic::GEAR,
             Page::Appearance => ic::PAINT_BRUSH,
+            Page::Envs => ic::KEY,
         }
     }
     pub fn key(self) -> &'static str {
@@ -57,6 +63,7 @@ impl Page {
             Page::Prompt => "prompt",
             Page::Shell => "shell",
             Page::Appearance => "appearance",
+            Page::Envs => "envs",
         }
     }
     pub fn from_key(k: &str) -> Page {
@@ -87,6 +94,7 @@ pub enum PromptTab {
 enum Action {
     Go(Page),
     Launch(usize),
+    Switch(usize, String),
     Terminal(String),
     Editor(String),
     Explorer(String),
@@ -138,17 +146,33 @@ pub struct App {
     pub confirm_profile: bool,
     pub show_generated: bool,
     pub first_run_note: Option<String>,
+    pub vault: crate::vault::Vault,
+    /// Why the vault couldn't be opened. While set, it must not be written.
+    pub vault_error: Option<String>,
+    /// (project, env) switches waiting on a choice, because the file has unsaved outside changes.
+    pub env_held: Vec<(String, String)>,
+    pub env_draft: Option<EnvDraft>,
+    pub new_env: String,
+    /// (current name, new name) while renaming.
+    pub env_rename: Option<(String, String)>,
 }
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let paths = Paths::resolve();
         let mut first_run_note = None;
-        let cfg = if paths.config.exists() {
+        let mut cfg = if paths.config.exists() {
             match Config::load(&paths.config) {
                 Ok(c) => c,
                 Err(e) => {
-                    first_run_note = Some(format!("{e:#}. Using defaults; fix the file or save to overwrite it."));
+                    // Saving defaults is about to replace the file, so keep what was there.
+                    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                    let copy = paths.backups.join(format!("tern.{secs}.toml"));
+                    let _ = std::fs::create_dir_all(&paths.backups);
+                    first_run_note = Some(match std::fs::copy(&paths.config, &copy) {
+                        Ok(_) => format!("{e:#}. Using defaults. Your file is safe in {}.", copy.display()),
+                        Err(_) => format!("{e:#}. Using defaults."),
+                    });
                     Config::default()
                 }
             }
@@ -163,6 +187,17 @@ impl App {
         } else {
             Config::default()
         };
+        cfg.ensure_ids();
+        let (vault, vault_error) = match crate::vault::Vault::load(&paths.vault) {
+            Ok(v) => (v, None),
+            Err(e) => (Default::default(), Some(format!("{e:#}"))),
+        };
+        // Never leave saved values unreachable because their env's name is missing from tern.toml.
+        for name in vault.projects.values().flat_map(|sets| sets.keys()) {
+            if !cfg.envs.contains(name) {
+                cfg.envs.push(name.clone());
+            }
+        }
 
         let prompt_text = std::fs::read_to_string(&paths.starship).ok().or_else(|| {
             let src = std::env::var("STARSHIP_CONFIG")
@@ -235,6 +270,12 @@ impl App {
             confirm_profile: false,
             show_generated: false,
             first_run_note,
+            vault,
+            vault_error,
+            env_held: vec![],
+            env_draft: None,
+            new_env: String::new(),
+            env_rename: None,
         };
         if let Some(n) = app.first_run_note.clone() {
             app.toast(ToastKind::Info, n);
@@ -342,6 +383,7 @@ impl App {
 
     pub fn launch_session(&mut self, i: usize) {
         let Some(s) = self.cfg.sessions.get(i).cloned() else { return };
+        self.apply_session_env(i, true);
         match launch::launch_session(&self.cfg, &s) {
             Ok((n, missing)) => {
                 let mut msg = format!("Opened {n} tab{} for “{}”.", if n == 1 { "" } else { "s" }, s.name);
@@ -458,6 +500,10 @@ impl App {
         let mut v = vec![];
         for (i, s) in self.cfg.sessions.iter().enumerate() {
             v.push((format!("Launch {}", s.name), format!("{} tabs", s.tabs.len()), ic::ROCKET_LAUNCH, Action::Launch(i)));
+            for e in &self.cfg.envs {
+                let hint = if s.env == *e { "current env" } else { "env" };
+                v.push((format!("Switch {} to {e}", s.name), hint.into(), ic::KEY, Action::Switch(i, e.clone())));
+            }
         }
         for p in &self.cfg.projects {
             v.push((format!("Terminal in {}", p.title), p.key.clone(), ic::TERMINAL_WINDOW, Action::Terminal(p.key.clone())));
@@ -570,6 +616,12 @@ impl App {
             match a {
                 Action::Go(p) => self.page = p,
                 Action::Launch(i) => self.launch_session(i),
+                Action::Switch(i, e) => {
+                    self.switch_session(i, &e);
+                    if !self.env_held.is_empty() {
+                        self.page = Page::Sessions;
+                    }
+                }
                 Action::Terminal(k) => self.open_terminal(&k),
                 Action::Editor(k) => self.open_editor(&k),
                 Action::Explorer(k) => self.open_explorer(&k),
@@ -581,7 +633,7 @@ impl App {
     fn shortcuts(&mut self, ctx: &egui::Context) {
         let (pal_key, save, num) = ctx.input(|i| {
             let cmd = i.modifiers.command;
-            let num = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6].iter().position(|k| cmd && i.key_pressed(*k));
+            let num = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7].iter().position(|k| cmd && i.key_pressed(*k));
             (cmd && i.key_pressed(Key::K), cmd && i.key_pressed(Key::S), num)
         });
         if pal_key {

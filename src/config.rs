@@ -16,6 +16,8 @@ pub struct Config {
     pub sessions: Vec<Session>,
     pub commands: Vec<Command>,
     pub aliases: Vec<Alias>,
+    /// Env names, e.g. local and staging. Their values live in the encrypted vault, never here.
+    pub envs: Vec<String>,
 }
 
 impl Default for Config {
@@ -32,6 +34,7 @@ impl Default for Config {
                 body: "param([string]$path)\nNew-Item -ItemType Directory -Force -Path $path | Out-Null\nSet-Location $path".into(),
             }],
             aliases: vec![],
+            envs: vec![],
         }
     }
 }
@@ -114,6 +117,7 @@ pub struct Shell {
     pub builtin_kill_port: bool,
     pub builtin_act: bool,
     pub builtin_predict: bool,
+    pub builtin_env: bool,
     pub starship: bool,
     pub starship_distro: String,
     pub extra: String,
@@ -134,6 +138,7 @@ impl Default for Shell {
             builtin_kill_port: true,
             builtin_act: true,
             builtin_predict: true,
+            builtin_env: true,
             starship: true,
             starship_distro: String::new(),
             extra: String::new(),
@@ -149,6 +154,10 @@ pub struct Project {
     pub path: String,
     /// Palette key used as this project's tint.
     pub color: String,
+    /// Env file name inside the project. Empty picks `.env.local` or `.env` automatically.
+    pub env_file: String,
+    /// Stable handle for this project's vault entries, so renaming the key keeps them.
+    pub id: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
@@ -156,6 +165,8 @@ pub struct Project {
 pub struct Session {
     pub name: String,
     pub description: String,
+    /// Env applied to the session's projects on launch. Empty leaves env files alone.
+    pub env: String,
     pub tabs: Vec<Tab>,
 }
 
@@ -164,6 +175,8 @@ pub struct Session {
 pub struct Tab {
     pub project: String,
     pub command: String,
+    /// Overrides the session's env for this project. Empty follows the session.
+    pub env: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
@@ -187,19 +200,24 @@ pub struct Paths {
     pub starship: PathBuf,
     pub profile_out: PathBuf,
     pub backups: PathBuf,
+    pub vault: PathBuf,
+    pub env_backups: PathBuf,
     pub user_profile: PathBuf,
 }
 
 impl Paths {
     pub fn resolve() -> Self {
         let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
-        let dir = home.join(".config").join("tern");
+        // TERN_DIR points Tern at another config folder, e.g. for trying things out.
+        let dir = std::env::var_os("TERN_DIR").map(PathBuf::from).unwrap_or_else(|| home.join(".config").join("tern"));
         let docs = dirs::document_dir().unwrap_or_else(|| home.join("Documents"));
         Self {
             config: dir.join("tern.toml"),
             starship: dir.join("starship.toml"),
             profile_out: dir.join("profile.ps1"),
             backups: dir.join("backups"),
+            vault: dir.join("vault.bin"),
+            env_backups: dir.join("backups").join("env"),
             user_profile: docs.join("PowerShell").join("Microsoft.PowerShell_profile.ps1"),
             dir,
         }
@@ -209,13 +227,28 @@ impl Paths {
 impl Config {
     pub fn load(path: &Path) -> Result<Self> {
         let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-        toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))
+        let mut cfg: Self = toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
+        cfg.ensure_ids();
+        Ok(cfg)
     }
 
     pub fn save(&self, path: &Path) -> Result<()> {
         let body = toml::to_string_pretty(self)?;
         let text = format!("# Tern configuration. Edit in the Tern app, or by hand: Tern reloads it on start.\n\n{body}");
         write_atomic(path, &text)
+    }
+
+    /// Give every project a unique id. New, hand-added or copy-pasted entries may lack one.
+    /// It comes from the path, so ids lost from the file (say, saved by an older Tern) come back the same.
+    pub fn ensure_ids(&mut self) {
+        let mut seen: std::collections::HashSet<String> = Default::default();
+        for p in &mut self.projects {
+            if p.id.is_empty() || seen.contains(&p.id) {
+                let base = crate::env::fingerprint(&p.path.to_lowercase());
+                p.id = (1..).map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") }).find(|id| !seen.contains(id)).unwrap();
+            }
+            seen.insert(p.id.clone());
+        }
     }
 
     pub fn project(&self, key: &str) -> Option<&Project> {
@@ -244,6 +277,7 @@ pub fn import_profile(text: &str) -> Config {
             path: c[2].into(),
             title: c[3].into(),
             color: tints[i % tints.len()].into(),
+            ..Default::default()
         });
     }
 
@@ -257,7 +291,7 @@ pub fn import_profile(text: &str) -> Config {
             let mut s = Session { name: c[1].into(), ..Default::default() };
             for l in line.captures_iter(&c[2]) {
                 if let Some((k, cmd)) = l[1].split_once(':') {
-                    s.tabs.push(Tab { project: k.trim().into(), command: cmd.trim().into() });
+                    s.tabs.push(Tab { project: k.trim().into(), command: cmd.trim().into(), ..Default::default() });
                 }
             }
             if !s.tabs.is_empty() {
@@ -303,5 +337,21 @@ Invoke-Expression (&starship init powershell)
         assert_eq!(c.sessions[0].tabs[1].project, "intake");
         assert!(c.sessions[0].tabs[1].command.starts_with("& .\\venv"));
         assert_eq!(c.shell.starship_distro, "者 xcad");
+    }
+
+    #[test]
+    fn old_config_loads_and_gets_unique_ids() {
+        let text = "[[projects]]\nkey='a'\n[[projects]]\nkey='b'\nid='k'\n[[projects]]\nkey='c'\nid='k'\n[[sessions]]\nname='s'\n[[sessions.tabs]]\nproject='a'\n";
+        let mut c: super::Config = toml::from_str(text).unwrap();
+        c.ensure_ids();
+        assert!(c.envs.is_empty() && c.sessions[0].env.is_empty() && c.sessions[0].tabs[0].env.is_empty());
+        assert!(!c.projects[0].id.is_empty());
+        assert_eq!(c.projects[1].id, "k");
+        assert_ne!(c.projects[2].id, "k");
+        assert_ne!(c.projects[2].id, c.projects[0].id);
+        let first = c.projects[0].id.clone();
+        c.projects[0].id.clear();
+        c.ensure_ids();
+        assert_eq!(c.projects[0].id, first);
     }
 }

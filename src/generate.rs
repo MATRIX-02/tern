@@ -45,12 +45,26 @@ pub fn profile(cfg: &Config, paths: &Paths) -> String {
     }
     o.push_str("}\n\n");
 
+    // Env names only. Values stay in the vault, and tern.exe writes the files.
+    let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
+    let list = |v: Vec<String>| v.join(", ");
+    let _ = writeln!(o, "$TernExe = {}", q(&exe));
+    let _ = writeln!(o, "$TernEnvs = @({})", list(cfg.envs.iter().map(|e| q(e)).collect()));
+    let with_env = cfg.sessions.iter().filter(|s| crate::env::session_uses_env(s)).map(|s| q(&s.name)).collect();
+    let _ = writeln!(o, "$TernEnvSessions = @({})\n", list(with_env));
+    if sh.builtin_sessions || sh.builtin_env {
+        o.push_str(INVOKE_ENV);
+    }
+
     if sh.builtin_goto {
         o.push_str(GOTO);
     }
     if sh.builtin_sessions {
         let _ = writeln!(o, "$TernWindow = {}\n$TernShell = {}", q(&cfg.terminal.window), q(&cfg.terminal.shell));
         o.push_str(SESSIONS);
+    }
+    if sh.builtin_env {
+        o.push_str(SWENV);
     }
     if sh.builtin_reload {
         o.push_str("function reload {\n    . $PROFILE\n    Write-Host 'Profile reloaded.' -ForegroundColor Green\n}\n\n");
@@ -144,15 +158,20 @@ Register-ArgumentCompleter -CommandName goto, g -ParameterName location -ScriptB
 "#;
 
 const SESSIONS: &str = r#"function Start-Session {
-    param ([string]$name)
+    param ([string]$name, [string]$useEnv)
     if (-not $name -or -not $TernSessions.Contains($name)) {
-        Write-Host 'Usage: ss <session>. Available sessions:' -ForegroundColor Cyan
+        Write-Host 'Usage: ss <session> [env]. Available sessions:' -ForegroundColor Cyan
         foreach ($key in $TernSessions.Keys) {
             Write-Host "  $key" -ForegroundColor Yellow
             foreach ($tab in $TernSessions[$key]) { Write-Host ("      {0} : {1}" -f $tab.Project, $tab.Command) }
         }
         return
     }
+    if ($useEnv) {
+        if ($TernEnvs -notcontains $useEnv) { Write-Host "Unknown env '$useEnv'. Available: $($TernEnvs -join ', ')" -ForegroundColor Red; return }
+        Invoke-TernEnv session $name $useEnv
+    }
+    elseif ($TernEnvSessions -contains $name) { Invoke-TernEnv session $name }
     $wtArgs = @('-w', $TernWindow)
     $first = $true
     foreach ($tab in $TernSessions[$name]) {
@@ -161,6 +180,7 @@ const SESSIONS: &str = r#"function Start-Session {
         $tmp = Join-Path $env:TEMP ("tern-" + [guid]::NewGuid().ToString('N') + '.ps1')
         @("Set-Location -LiteralPath '$($project.Path.Replace("'", "''"))'",
           "`$Host.UI.RawUI.WindowTitle = '$($name.Replace("'", "''")) · $($project.Title.Replace("'", "''"))'",
+          "`$env:TERN_SESSION = '$($name.Replace("'", "''"))'",
           $tab.Command) | Set-Content -Path $tmp -Encoding utf8
         if (-not $first) { $wtArgs += ';' }
         $wtArgs += @('new-tab', '--title', "$name · $($project.Title)", '--suppressApplicationTitle', '-d', $project.Path, $TernShell, '-NoExit', '-File', $tmp)
@@ -177,6 +197,58 @@ Register-ArgumentCompleter -CommandName Start-Session, ss -ParameterName name -S
     $TernSessions.Keys | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object {
         [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)
     }
+}
+Register-ArgumentCompleter -CommandName Start-Session, ss -ParameterName useEnv -ScriptBlock {
+    param($commandName, $parameterName, $wordToComplete)
+    $TernEnvs | Where-Object { $_ -like "$wordToComplete*" }
+}
+
+"#;
+
+/// Piping makes PowerShell wait for tern.exe (a windowed program) and show what it prints.
+const INVOKE_ENV: &str = r#"function Invoke-TernEnv {
+    if (-not (Test-Path -LiteralPath $TernExe)) { Write-Host "Can't switch env: $TernExe is missing. Open Tern once to update this." -ForegroundColor Red; return }
+    & $TernExe env @args | Out-Host
+}
+
+"#;
+
+const SWENV: &str = r#"function swenv {
+    param ([string]$name, [string]$target, [string]$Project, [switch]$Force)
+    if (-not $name -or $TernEnvs -notcontains $name) {
+        Write-Host 'Usage: swenv <env> [session or project] [-Force]. Without a target, it switches the project in this folder.' -ForegroundColor Cyan
+        Write-Host "  Envs: $($TernEnvs -join ', ')" -ForegroundColor Yellow
+        return
+    }
+    $extra = @(if ($Force) { '--force' })
+    # A session wins when a project has the same name. Use -Project to pick the project.
+    if (-not $Project -and $target -and $TernSessions.Contains($target)) {
+        Write-Host "Session $target to $name" -ForegroundColor Cyan
+        Invoke-TernEnv session $target $name @extra
+        return
+    }
+    if (-not $Project) { $Project = $target }
+    if (-not $Project) {
+        $here = $PWD.ProviderPath.TrimEnd('\') + '\'
+        $Project = $TernProjects.Keys |
+            Where-Object { $here.StartsWith($TernProjects[$_].Path.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) } |
+            Sort-Object { $TernProjects[$_].Path.Length } -Descending | Select-Object -First 1
+    }
+    if (-not $Project) { Write-Host "This folder isn't in a Tern project. Name a session or project." -ForegroundColor Red; return }
+    Write-Host "Project $Project to $name" -ForegroundColor Cyan
+    Invoke-TernEnv project $Project $name @extra
+}
+Register-ArgumentCompleter -CommandName swenv -ParameterName name -ScriptBlock {
+    param($commandName, $parameterName, $wordToComplete)
+    $TernEnvs | Where-Object { $_ -like "$wordToComplete*" }
+}
+Register-ArgumentCompleter -CommandName swenv -ParameterName target -ScriptBlock {
+    param($commandName, $parameterName, $wordToComplete)
+    @($TernSessions.Keys) + @($TernProjects.Keys) | Select-Object -Unique | Where-Object { $_ -like "$wordToComplete*" }
+}
+Register-ArgumentCompleter -CommandName swenv -ParameterName Project -ScriptBlock {
+    param($commandName, $parameterName, $wordToComplete)
+    $TernProjects.Keys | Where-Object { $_ -like "$wordToComplete*" }
 }
 
 "#;

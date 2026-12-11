@@ -2,6 +2,7 @@
 
 mod app;
 mod config;
+mod env;
 mod generate;
 mod kit;
 mod launch;
@@ -10,10 +11,16 @@ mod modules;
 mod pages;
 mod prompt;
 mod theme;
+mod vault;
 
 use eframe::egui;
 
 fn main() -> eframe::Result {
+    // `tern env …` switches env files from a terminal without opening the window.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "env") {
+        std::process::exit(env::cli(&args[1..]));
+    }
     let icon = image::load_from_memory(include_bytes!("../assets/tern-256.png"))
         .map(|img| {
             let img = img.to_rgba8();

@@ -6,13 +6,18 @@ A control center for your shell. Tern holds your projects, multi-tab sessions, P
 
 ## Run it
 
+Download `tern.exe` from the [latest release](https://github.com/MATRIX-02/tern/releases/latest), or build it yourself:
+
 ```powershell
 D:\Tools\tern\target\release\tern.exe            # opens on your start page
 D:\Tools\tern\target\release\tern.exe --page ports
 D:\Tools\tern\target\release\tern.exe --palette   # straight into Ctrl K (bind to a shortcut hotkey)
+D:\Tools\tern\target\release\tern.exe env session daily staging   # switch env files without opening the window
 ```
 
 Rebuild with `cargo build --release`. Run the tests with `cargo test`.
+
+To publish a release, commit your work and run `.\release.ps1 0.3.0`. It tests, builds, pushes and uploads `tern.exe` from this PC; there is no CI.
 
 ## First run
 
@@ -34,23 +39,48 @@ To undo, copy the backup back over `$PROFILE`.
 | --- | --- |
 | `~/.config/tern/tern.toml` | Source of truth: projects, sessions, shell options, appearance. Hand-editable. |
 | `~/.config/tern/starship.toml` | Your prompt. Edited on the Prompt page; comments and layout are preserved. |
+| `~/.config/tern/vault.bin` | Every project's env values, encrypted. `vault.bin.bak` is the save before it. |
+| `~/.config/tern/backups/env/` | Env files Tern replaced, encrypted. The last 20 per project. |
 | `~/.config/tern/profile.ps1` | Generated on every save. Don't edit it. |
 
 ## Pages
 
-- **Sessions:** launch a set of Windows Terminal tabs in one click. Each tab shows a live dot for its dev-server port. `ss <name>` does the same in a terminal.
+- **Sessions:** launch a set of Windows Terminal tabs in one click. Each tab has a dot that is green only when its own server is running; if something else has the port, it says what. `ss <name>` does the same in a terminal.
 - **Projects:** `g <key>` targets, with git branch and stack. Open each one in a terminal tab, your editor or Explorer. Click a row to preview your prompt there.
+- **Envs:** named setups such as `local` and `staging`, with each project's variables for each one. See below.
 - **Ports:** listening dev servers with the session they belong to. Stop one, or free a port by number.
 - **Prompt:** reorder and toggle Starship modules, edit any module option, edit palette colours, or edit the raw TOML. The preview runs the real `starship` binary.
-- **Shell:** built-in commands (`g`, `ss`, `kill-port`, `act`, `predict`, `reload`), PSReadLine suggestions, terminal target, your own functions and aliases, and extra PowerShell.
+- **Shell:** built-in commands (`g`, `ss`, `swenv`, `kill-port`, `act`, `predict`, `reload`), PSReadLine suggestions, terminal target, your own functions and aliases, and extra PowerShell.
 - **Appearance:** theme (neutral Graphite and Porcelain, or a Catppuccin flavour), optional Windows 11 Mica backdrop, collapsible sidebar (Ctrl B), accent (or any colour), per-colour overrides, density, zoom, corner radius, fonts and animations.
+
+## Envs
+
+Keep one set of variables per project per env, instead of commenting lines in and out.
+
+1. On **Envs**, add an env such as `local`. Click it for a project, then **Import current file** and save. Only active lines are imported.
+2. Add `staging`, use **Copy from local**, and change what differs.
+3. Pick an env on a session's card. Every project in the session switches at once. Launch applies it too. To pin one project to an env, edit the session and set it on that tab.
+
+In a terminal:
+
+| | |
+| --- | --- |
+| `ss daily staging` | Switch the session, then open its tabs |
+| `swenv staging daily` | Switch a running session |
+| `swenv staging` | Switch the project in this folder |
+| `swenv staging -Project api` | Pick the project when a session has the same name |
+
+- **Which file:** an existing `.env.local`, otherwise `.env`. New Node projects get `.env.local`. You can set another name on the Projects page.
+- **Running servers:** Vite restarts by itself. For `uvicorn ... --reload`, Tern updates the modified time of the app module (such as `main.py`), because uvicorn doesn't watch `.env`. The file's contents don't change. Other servers need a manual restart.
+- **Changes made outside Tern:** Tern won't overwrite a file holding values it hasn't saved. You choose to save them or replace the file. **Restore previous file** brings back the last one it replaced.
+- **What encryption covers:** the vault uses Windows DPAPI, so it can't be read if it's copied to another PC or Windows account, and that includes you after a reinstall. It doesn't protect against programs running as you. The live env file in a project is plain text, because your apps have to read it, so keep it in `.gitignore`.
 
 ## Keys
 
 | | |
 | --- | --- |
 | `Ctrl K` | Command palette: launch, open, free a port, navigate |
-| `Ctrl 1`–`Ctrl 6` | Switch pages |
+| `Ctrl 1`–`Ctrl 7` | Switch pages |
 | `Ctrl S` | Save now (Tern also autosaves) |
 
 ## The logo

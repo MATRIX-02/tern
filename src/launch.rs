@@ -1,5 +1,6 @@
 //! Spawning Windows Terminal tabs, editors and Explorer.
 use crate::config::{Config, Project, Session};
+use crate::live::SESSION_VAR;
 use anyhow::{Context, Result, bail};
 use std::os::windows::process::CommandExt;
 use std::process::Command;
@@ -10,12 +11,15 @@ fn ps_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
 }
 
-fn tab_script(p: &Project, title: &str, command: &str) -> Result<std::path::PathBuf> {
+fn tab_script(p: &Project, session: Option<&str>, title: &str, command: &str) -> Result<std::path::PathBuf> {
     let mut body = format!(
         "Set-Location -LiteralPath {}\n$Host.UI.RawUI.WindowTitle = {}\n",
         ps_quote(&p.path),
         ps_quote(title)
     );
+    if let Some(s) = session {
+        body.push_str(&format!("$env:{SESSION_VAR} = {}\n", ps_quote(s)));
+    }
     body.push_str(command);
     body.push('\n');
     let name = format!("tern-{}-{}.ps1", std::process::id(), nonce());
@@ -48,10 +52,10 @@ pub fn open_tabs(cfg: &Config, session: Option<&str>, tabs: &[(&Project, &str)])
             args.push("--suppressApplicationTitle".into());
         }
         args.extend(["-d".into(), p.path.clone()]);
-        if cmd.trim().is_empty() {
+        if cmd.trim().is_empty() && session.is_none() {
             args.push(cfg.terminal.shell.clone());
         } else {
-            let script = tab_script(p, &title, cmd)?;
+            let script = tab_script(p, session, &title, cmd)?;
             args.extend([cfg.terminal.shell.clone(), "-NoExit".into(), "-File".into(), script.display().to_string()]);
         }
         n += 1;
@@ -62,7 +66,7 @@ pub fn open_tabs(cfg: &Config, session: Option<&str>, tabs: &[(&Project, &str)])
     if session.is_some() && n > 1 {
         args.extend([";".into(), "focus-tab".into(), "-t".into(), "0".into()]);
     }
-    Command::new("wt").args(&args).creation_flags(CREATE_NO_WINDOW).spawn().context("starting Windows Terminal (wt.exe)")?;
+    Command::new("wt").args(&args).env_remove(SESSION_VAR).creation_flags(CREATE_NO_WINDOW).spawn().context("starting Windows Terminal (wt.exe)")?;
     Ok(n)
 }
 

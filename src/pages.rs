@@ -1,9 +1,12 @@
+mod envs;
 mod prompt_parts;
+pub use envs::envs;
+use envs::{held_panel, live_label};
 use prompt_parts::prompt_modules;
 use crate::app::{App, Page, PromptTab, ToastKind, layout_ansi};
 use crate::config::{Alias, Command, Density, Project, Session, Tab};
 use crate::kit::{self, Kind};
-use crate::live::{Listener, port_in_command};
+use crate::live::{self, Listener, TabState};
 use crate::prompt::{Scalar, Token};
 use crate::theme::{self, Flavour, Palette, color_to_hex, hex_to_color, mix};
 use crate::generate;
@@ -12,10 +15,6 @@ use egui_phosphor::regular as ic;
 
 fn mono(s: impl Into<String>) -> RichText {
     RichText::new(s).text_style(TextStyle::Monospace)
-}
-
-fn listener_for(snap: &[Listener], port: u16) -> Option<&Listener> {
-    snap.iter().find(|l| l.port == port)
 }
 
 // ── Sessions ─────────────────────────────────────────────────────────────────
@@ -36,7 +35,13 @@ pub fn sessions(app: &mut App, ui: &mut Ui) {
         return;
     }
 
-    let listeners = app.live.snap.lock().unwrap().listeners.clone();
+    held_panel(app, ui);
+    let (listeners, infos) = {
+        let s = app.live.snap.lock().unwrap();
+        (s.listeners.clone(), s.projects.clone())
+    };
+    let env_names = app.cfg.envs.clone();
+    let mut switch: Option<(usize, String)> = None;
     let project_keys: Vec<(String, String)> = app.cfg.projects.iter().map(|p| (p.key.clone(), p.title.clone())).collect();
     let mut launch: Option<usize> = None;
     let mut delete: Option<usize> = None;
@@ -45,9 +50,9 @@ pub fn sessions(app: &mut App, ui: &mut Ui) {
     for i in 0..app.cfg.sessions.len() {
         let editing = app.editing_session == Some(i);
         let s = app.cfg.sessions[i].clone();
-        let ports: Vec<Option<u16>> = s.tabs.iter().map(|t| port_in_command(&t.command)).collect();
-        let known = ports.iter().flatten().count();
-        let up = ports.iter().flatten().filter(|p| listener_for(&listeners, **p).is_some()).count();
+        let states: Vec<TabState> = s.tabs.iter().map(|t| live::tab_state(&app.cfg, &s.name, t, &listeners)).collect();
+        let known = states.iter().filter(|t| !matches!(t, TabState::NoPort)).count();
+        let up = states.iter().filter(|t| matches!(t, TabState::Running(_))).count();
         let state_col = if known == 0 { pal.faint() } else if up == known { pal.ok() } else if up > 0 { pal.warn() } else { pal.surface1() };
 
         kit::panel(ui, &pal, |ui| {
@@ -73,6 +78,25 @@ pub fn sessions(app: &mut App, ui: &mut Ui) {
                             launch = Some(i);
                         }
                     });
+                    if !env_names.is_empty() {
+                        let mut pick = s.env.clone();
+                        egui::ComboBox::from_id_salt(("sessenv", i))
+                            .width(130.0)
+                            .selected_text(if pick.is_empty() { RichText::new("No env").color(pal.sub()) } else { mono(&pick) })
+                            .show_ui(ui, |ui| {
+                                for e in &env_names {
+                                    // Picking the current one again re-applies it, e.g. after another session changed a shared project.
+                                    if ui.selectable_value(&mut pick, e.clone(), mono(e)).clicked() {
+                                        switch = Some((i, e.clone()));
+                                    }
+                                }
+                                if ui.selectable_value(&mut pick, String::new(), "No env (leave files alone)").clicked() {
+                                    switch = Some((i, String::new()));
+                                }
+                            })
+                            .response
+                            .on_hover_text("Switch every project in this session. Launch applies it too.");
+                    }
                     let (icon, tip) = if editing { (ic::CHECK, "Done editing") } else { (ic::PENCIL_SIMPLE, "Edit session") };
                     if kit::icon_button(ui, &pal, icon, tip).clicked() {
                         app.editing_session = if editing { None } else { Some(i) };
@@ -85,18 +109,27 @@ pub fn sessions(app: &mut App, ui: &mut Ui) {
                 for (j, t) in s.tabs.iter().enumerate() {
                     ui.horizontal(|ui| {
                         ui.add_space(14.0);
-                        let (c, tip) = match ports[j] {
-                            Some(p) => match listener_for(&listeners, p) {
-                                Some(l) => (pal.ok(), format!("Port {p} is served by {} (PID {})", l.process, l.pid)),
-                                None => (pal.surface1(), format!("Nothing is listening on port {p}")),
-                            },
-                            None => (pal.faint().gamma_multiply(0.5), "No port in this command".to_string()),
+                        let (c, tip) = match &states[j] {
+                            TabState::Running(l) => (pal.ok(), format!("Port {} is served by {} (PID {})", l.port, l.process, l.pid)),
+                            TabState::Taken(l) => (pal.surface1(), format!("Not running here. Port {} is used by {} (PID {})", l.port, l.process, l.pid)),
+                            TabState::Down(p) => (pal.surface1(), format!("Nothing is listening on port {p}")),
+                            TabState::NoPort => (pal.faint().gamma_multiply(0.5), "No port in this command".to_string()),
                         };
                         kit::dot(ui, c, &tip);
                         let missing = !project_keys.iter().any(|(k, _)| k == &t.project);
                         let kcol = if missing { pal.err() } else { pal.text() };
                         kit::cell(ui, 150.0, mono(&t.project).color(kcol))
                             .on_hover_text(if missing { "This project key doesn't exist. Add it under Projects or edit the tab." } else { "" });
+                        if !env_names.is_empty() && !missing {
+                            let info = app.cfg.project(&t.project).and_then(|p| infos.get(&p.path));
+                            let (text, col, tip) = live_label(&pal, info);
+                            kit::cell(ui, 120.0, RichText::new(text).color(col)).on_hover_text(tip);
+                        }
+                        if let TabState::Taken(l) = &states[j] {
+                            let by = live::owner(&app.cfg, l).unwrap_or_else(|| l.process.clone());
+                            ui.label(RichText::new(format!("{} in use by {by}", l.port)).small().color(pal.warn())).on_hover_text(&tip);
+                            ui.add_space(6.0);
+                        }
                         ui.add(egui::Label::new(mono(&t.command).color(pal.sub())).truncate());
                     });
                 }
@@ -129,7 +162,20 @@ pub fn sessions(app: &mut App, ui: &mut Ui) {
                                 ui.selectable_value(&mut t.project, k.clone(), format!("{k}  ·  {title}"));
                             }
                         });
-                    let w = ui.available_width() - 3.0 * 36.0 - 8.0;
+                    if !env_names.is_empty() {
+                        egui::ComboBox::from_id_salt(("tabenv", i, j))
+                            .width(110.0)
+                            .selected_text(if t.env.is_empty() { RichText::new("session env").color(pal.sub()) } else { mono(&t.env) })
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut t.env, String::new(), "session env");
+                                for e in &env_names {
+                                    ui.selectable_value(&mut t.env, e.clone(), format!("always {e}"));
+                                }
+                            })
+                            .response
+                            .on_hover_text("Keep this project on one env, whatever the session uses");
+                    }
+                    let w = ui.available_width() - 3.0 * 36.0 - 24.0;
                     kit::text_field(ui, &mut t.command, "Command, e.g. npm run dev -- --port 3000 (empty opens a shell)", w, true);
                     ui.add_enabled_ui(j > 0, |ui| {
                         if kit::icon_button(ui, &pal, ic::CARET_UP, "Move up").clicked() {
@@ -156,7 +202,7 @@ pub fn sessions(app: &mut App, ui: &mut Ui) {
             ui.horizontal(|ui| {
                 if kit::button(ui, &pal, Kind::Ghost, Some(ic::PLUS), "Add tab").clicked() {
                     let first = project_keys.first().map(|p| p.0.clone()).unwrap_or_default();
-                    s.tabs.push(Tab { project: first, command: String::new() });
+                    s.tabs.push(Tab { project: first, ..Default::default() });
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let key = format!("session:{i}");
@@ -181,6 +227,9 @@ pub fn sessions(app: &mut App, ui: &mut Ui) {
         ui.add_space(10.0);
     }
 
+    if let Some((i, e)) = switch {
+        app.switch_session(i, &e);
+    }
     if let Some(i) = launch {
         app.launch_session(i);
     }
@@ -238,7 +287,8 @@ pub fn projects(app: &mut App, ui: &mut Ui) {
         let name = std::path::Path::new(&path).file_name().and_then(|s| s.to_str()).unwrap_or("project").to_string();
         let key = unique_name(&app.cfg.projects.iter().map(|p| p.key.clone()).collect::<Vec<_>>(), &name.to_lowercase().replace([' ', '_'], "-"));
         let tint = theme::ACCENTS[app.cfg.projects.len() % theme::ACCENTS.len()].to_string();
-        app.cfg.projects.push(Project { key, title: name, path, color: tint });
+        app.cfg.projects.push(Project { key, title: name, path, color: tint, ..Default::default() });
+        app.cfg.ensure_ids();
         app.editing_project = Some(app.cfg.projects.len() - 1);
     }
 
@@ -345,6 +395,9 @@ pub fn projects(app: &mut App, ui: &mut Ui) {
                         }
                     });
                     ui.end_row();
+                    kit::label_caps(ui, &pal, "ENV FILE");
+                    kit::text_field(ui, &mut pr.env_file, &format!("{} (automatic)", crate::env::file_name(std::path::Path::new(&pr.path), "")), 200.0, true);
+                    ui.end_row();
                     kit::label_caps(ui, &pal, "TINT");
                     ui.horizontal(|ui| {
                         for k in theme::ACCENTS {
@@ -366,6 +419,10 @@ pub fn projects(app: &mut App, ui: &mut Ui) {
                         if kit::button(ui, &pal, Kind::Danger, Some(ic::TRASH), "Confirm delete").clicked() {
                             delete = Some(i);
                         }
+                        let envs = app.vault.sets(&p.id).map_or(0, |s| s.len());
+                        if envs > 0 {
+                            ui.label(RichText::new(format!("Also deletes its {envs} saved env{}", if envs == 1 { "" } else { "s" })).small().color(pal.warn()));
+                        }
                         if !used.is_empty() {
                             ui.label(RichText::new(format!("Used by: {}", used.join(", "))).small().color(pal.warn()));
                         }
@@ -385,6 +442,7 @@ pub fn projects(app: &mut App, ui: &mut Ui) {
     }
     if let Some(i) = delete {
         let p = app.cfg.projects.remove(i);
+        app.forget_project(&p.id);
         app.editing_project = None;
         app.confirm_delete = None;
         app.toast(ToastKind::Info, format!("Removed project “{}”. The folder wasn't touched.", p.key));
@@ -458,15 +516,9 @@ pub fn ports(app: &mut App, ui: &mut Ui) {
         app.free_port.clear();
     }
 
-    // Map ports to session tabs so the table can say what each server belongs to.
-    let mut owners: std::collections::HashMap<u16, String> = Default::default();
-    for s in &app.cfg.sessions {
-        for t in &s.tabs {
-            if let Some(p) = port_in_command(&t.command) {
-                owners.entry(p).or_insert_with(|| format!("{} › {}", s.name, t.project));
-            }
-        }
-    }
+    // Say which session and project each server belongs to.
+    let owners: std::collections::HashMap<(u16, u32), String> =
+        listeners.iter().filter_map(|l| Some(((l.port, l.pid), live::owner(&app.cfg, l)?))).collect();
 
     ui.horizontal(|ui| {
         kit::segmented(ui, &pal, &mut app.dev_only, &[(true, "Dev servers"), (false, "Everything")]);
@@ -488,7 +540,7 @@ pub fn ports(app: &mut App, ui: &mut Ui) {
     let project_paths: Vec<String> = app.cfg.projects.iter().map(|p| p.path.clone()).collect();
     let rows: Vec<&Listener> = listeners
         .iter()
-        .filter(|l| !app.dev_only || owners.contains_key(&l.port) || is_dev(l, &project_paths))
+        .filter(|l| !app.dev_only || owners.contains_key(&(l.port, l.pid)) || is_dev(l, &project_paths))
         .filter(|l| q.is_empty() || l.port.to_string().contains(&q) || l.process.to_lowercase().contains(&q))
         .collect();
 
@@ -517,7 +569,7 @@ pub fn ports(app: &mut App, ui: &mut Ui) {
                 kit::cell(ui, cols[2], mono(l.pid.to_string()).color(pal.sub()));
                 let mem = if l.memory_mb < 0.5 { "—".to_string() } else { format!("{:.0} MB", l.memory_mb) };
                 kit::cell(ui, cols[3], mono(mem).color(pal.sub())).on_hover_text("Working set. — means Windows didn't let Tern read it.");
-                match owners.get(&l.port) {
+                match owners.get(&(l.port, l.pid)) {
                     Some(o) => kit::chip(ui, &pal, Some(ic::ROCKET_LAUNCH), o, pal.accent),
                     None => {
                         ui.label(RichText::new(format!("{} {}", l.addr, "")).small().color(pal.faint()));
@@ -787,6 +839,7 @@ pub fn shell(app: &mut App, ui: &mut Ui) {
             ui.add_space(4.0);
             kit::switch_row(ui, &pal, &mut sh.builtin_goto, "g · goto", "Jump to a project folder, with Tab completion");
             kit::switch_row(ui, &pal, &mut sh.builtin_sessions, "ss · Start-Session", "Open a session's tabs in Windows Terminal");
+            kit::switch_row(ui, &pal, &mut sh.builtin_env, "swenv", "Switch a session or this folder's project to another env");
             kit::switch_row(ui, &pal, &mut sh.builtin_kill_port, "kill-port", "Stop whatever is holding a port");
             kit::switch_row(ui, &pal, &mut sh.builtin_act, "act", "Activate venv, .venv or env in this folder");
             kit::switch_row(ui, &pal, &mut sh.builtin_predict, "predict", "Switch between list and inline suggestions");

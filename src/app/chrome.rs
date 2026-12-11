@@ -11,7 +11,7 @@ const SIDEBAR_W: f32 = 224.0;
 const STATUS_H: f32 = 32.0;
 const CARD_R: u8 = 12;
 
-const WORKSPACE: [Page; 3] = [Page::Sessions, Page::Projects, Page::Ports];
+const WORKSPACE: [Page; 4] = [Page::Sessions, Page::Projects, Page::Envs, Page::Ports];
 const CUSTOMIZE: [Page; 2] = [Page::Prompt, Page::Shell];
 
 impl App {
@@ -273,6 +273,7 @@ impl App {
             }
             Page::Sessions => Some(self.cfg.sessions.len().to_string()),
             Page::Projects => Some(self.cfg.projects.len().to_string()),
+            Page::Envs => Some(self.cfg.envs.len().to_string()),
             _ => None,
         };
         let tint = if sel { pal.accent } else { pal.sub() };
@@ -409,6 +410,7 @@ impl App {
                             Page::Prompt => crate::pages::prompt(self, ui),
                             Page::Shell => crate::pages::shell(self, ui),
                             Page::Appearance => crate::pages::appearance(self, ui),
+                            Page::Envs => crate::pages::envs(self, ui),
                         }
                         ui.add_space(28.0);
                     });
@@ -434,7 +436,7 @@ impl eframe::App for App {
         if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::B)) {
             self.cfg.appearance.sidebar_open = !self.cfg.appearance.sidebar_open;
         }
-        self.live.set_project_paths(self.cfg.projects.iter().map(|p| p.path.clone()).collect());
+        self.live.set_project_paths(self.cfg.projects.iter().map(|p| (p.path.clone(), p.env_file.clone())).collect());
         if self.cfg.project(&self.preview_project).is_none() {
             self.preview_project = self.cfg.projects.first().map(|p| p.key.clone()).unwrap_or_default();
         }
