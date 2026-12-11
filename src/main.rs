@@ -6,6 +6,7 @@ mod generate;
 mod kit;
 mod launch;
 mod live;
+mod modules;
 mod pages;
 mod prompt;
 mod theme;

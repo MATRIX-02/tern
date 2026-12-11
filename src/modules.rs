@@ -1,0 +1,252 @@
+//! Human-facing descriptions of Starship modules and their common options,
+//! so the prompt editor can speak in plain words instead of TOML keys.
+use egui_phosphor::regular as ic;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Cat {
+    Essentials,
+    Git,
+    Languages,
+    System,
+    Cloud,
+}
+impl Cat {
+    pub const ALL: [Cat; 5] = [Cat::Essentials, Cat::Git, Cat::Languages, Cat::System, Cat::Cloud];
+    pub fn label(self) -> &'static str {
+        match self {
+            Cat::Essentials => "Essentials",
+            Cat::Git => "Git",
+            Cat::Languages => "Languages & tools",
+            Cat::System => "System",
+            Cat::Cloud => "Cloud & containers",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Text,
+    Symbol,
+    Style,
+    Format,
+    Bool,
+    Number,
+}
+
+pub struct Opt {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub kind: Kind,
+    pub help: &'static str,
+}
+
+pub struct Info {
+    pub name: &'static str,
+    pub label: &'static str,
+    pub icon: &'static str,
+    pub cat: Cat,
+    pub about: &'static str,
+    pub opts: &'static [Opt],
+}
+
+const fn o(key: &'static str, label: &'static str, kind: Kind, help: &'static str) -> Opt {
+    Opt { key, label, kind, help }
+}
+
+/// Options most modules share.
+pub const COMMON: &[Opt] = &[
+    o("style", "Colour & weight", Kind::Style, "How this part looks"),
+    o("symbol", "Symbol", Kind::Symbol, "The icon or text shown before the value"),
+    o("format", "Layout", Kind::Format, "What this part prints. $variables are filled in by Starship"),
+];
+
+const LANG: &[Opt] = &[o("version_format", "Version format", Kind::Text, "e.g. v${raw}, or ${major}.${minor}")];
+
+pub const MODULES: &[Info] = &[
+    Info { name: "os", label: "Operating system", icon: ic::DESKTOP, cat: Cat::Essentials, about: "An icon for the OS you're on.", opts: &[] },
+    Info { name: "username", label: "Username", icon: ic::USER, cat: Cat::Essentials, about: "Who you're logged in as.", opts: &[o("show_always", "Always show", Kind::Bool, "Show even when it's your usual user")] },
+    Info { name: "hostname", label: "Computer name", icon: ic::DESKTOP_TOWER, cat: Cat::Essentials, about: "The machine's name.", opts: &[o("ssh_only", "Only over SSH", Kind::Bool, "Hide it on your own machine")] },
+    Info {
+        name: "directory",
+        label: "Folder",
+        icon: ic::FOLDER_OPEN,
+        cat: Cat::Essentials,
+        about: "The folder you're in.",
+        opts: &[
+            o("truncation_length", "Folders to show", Kind::Number, "How many parent folders to keep"),
+            o("truncate_to_repo", "Start at repo root", Kind::Bool, "Inside git, show the path from the repo"),
+            o("truncation_symbol", "Cut-off marker", Kind::Symbol, "Shown where the path was shortened"),
+            o("read_only", "Read-only marker", Kind::Symbol, "Shown in folders you can't write to"),
+        ],
+    },
+    Info { name: "character", label: "Prompt arrow", icon: ic::CARET_RIGHT, cat: Cat::Essentials, about: "The arrow you type after; turns red when a command fails.", opts: &[o("success_symbol", "After success", Kind::Format, "e.g. [❯](bold green)"), o("error_symbol", "After failure", Kind::Format, "e.g. [❯](bold red)")] },
+    Info { name: "line_break", label: "New line", icon: ic::ARROW_ELBOW_DOWN_LEFT, cat: Cat::Essentials, about: "Continues the prompt on the next line.", opts: &[] },
+    Info { name: "cmd_duration", label: "Command time", icon: ic::TIMER, cat: Cat::Essentials, about: "How long the last command took.", opts: &[o("min_time", "Show after (ms)", Kind::Number, "Only show for commands slower than this"), o("show_milliseconds", "Show milliseconds", Kind::Bool, "")] },
+    Info { name: "time", label: "Clock", icon: ic::CLOCK, cat: Cat::Essentials, about: "The current time.", opts: &[o("time_format", "Time format", Kind::Text, "strftime, e.g. %H:%M or %I:%M %p"), o("use_12hr", "12-hour clock", Kind::Bool, "")] },
+    Info { name: "status", label: "Exit code", icon: ic::WARNING_CIRCLE, cat: Cat::Essentials, about: "The last command's exit code when it failed.", opts: &[] },
+    Info { name: "jobs", label: "Background jobs", icon: ic::STACK, cat: Cat::Essentials, about: "How many jobs are running in the background.", opts: &[] },
+    Info { name: "fill", label: "Spacer", icon: ic::ARROWS_HORIZONTAL, cat: Cat::Essentials, about: "Fills the line so what follows sits on the right.", opts: &[] },
+    Info { name: "shell", label: "Shell name", icon: ic::TERMINAL, cat: Cat::Essentials, about: "Which shell you're in.", opts: &[] },
+    Info { name: "git_branch", label: "Git branch", icon: ic::GIT_BRANCH, cat: Cat::Git, about: "The branch you're on.", opts: &[o("truncation_length", "Max length", Kind::Number, "Shorten long branch names"), o("only_attached", "Hide when detached", Kind::Bool, "")] },
+    Info { name: "git_status", label: "Git changes", icon: ic::GIT_DIFF, cat: Cat::Git, about: "Markers for modified, staged, ahead and behind.", opts: &[o("modified", "Modified", Kind::Symbol, ""), o("staged", "Staged", Kind::Symbol, ""), o("untracked", "Untracked", Kind::Symbol, ""), o("ahead", "Ahead", Kind::Symbol, ""), o("behind", "Behind", Kind::Symbol, "")] },
+    Info { name: "git_commit", label: "Git commit", icon: ic::GIT_COMMIT, cat: Cat::Git, about: "The current commit hash.", opts: &[] },
+    Info { name: "git_state", label: "Git operation", icon: ic::GIT_MERGE, cat: Cat::Git, about: "Shows REBASING, MERGING and similar.", opts: &[] },
+    Info { name: "git_metrics", label: "Lines changed", icon: ic::PLUS_MINUS, cat: Cat::Git, about: "Lines added and removed.", opts: &[] },
+    Info { name: "nodejs", label: "Node.js", icon: ic::FILE_JS, cat: Cat::Languages, about: "Node version, in JavaScript projects.", opts: LANG },
+    Info { name: "bun", label: "Bun", icon: ic::FILE_JS, cat: Cat::Languages, about: "Bun version.", opts: LANG },
+    Info { name: "deno", label: "Deno", icon: ic::FILE_TS, cat: Cat::Languages, about: "Deno version.", opts: LANG },
+    Info { name: "python", label: "Python", icon: ic::FILE_PY, cat: Cat::Languages, about: "Python version and active virtualenv.", opts: &[o("pyenv_version_name", "Use pyenv name", Kind::Bool, "")] },
+    Info { name: "rust", label: "Rust", icon: ic::GEAR_SIX, cat: Cat::Languages, about: "Rust toolchain version.", opts: LANG },
+    Info { name: "golang", label: "Go", icon: ic::CODE, cat: Cat::Languages, about: "Go version.", opts: LANG },
+    Info { name: "java", label: "Java", icon: ic::COFFEE, cat: Cat::Languages, about: "Java version.", opts: LANG },
+    Info { name: "kotlin", label: "Kotlin", icon: ic::CODE, cat: Cat::Languages, about: "Kotlin version.", opts: LANG },
+    Info { name: "dotnet", label: ".NET", icon: ic::CODE, cat: Cat::Languages, about: ".NET SDK version.", opts: LANG },
+    Info { name: "php", label: "PHP", icon: ic::CODE, cat: Cat::Languages, about: "PHP version.", opts: LANG },
+    Info { name: "ruby", label: "Ruby", icon: ic::DIAMOND, cat: Cat::Languages, about: "Ruby version.", opts: LANG },
+    Info { name: "lua", label: "Lua", icon: ic::MOON, cat: Cat::Languages, about: "Lua version.", opts: LANG },
+    Info { name: "dart", label: "Dart", icon: ic::CODE, cat: Cat::Languages, about: "Dart version.", opts: LANG },
+    Info { name: "swift", label: "Swift", icon: ic::BIRD, cat: Cat::Languages, about: "Swift version.", opts: LANG },
+    Info { name: "zig", label: "Zig", icon: ic::LIGHTNING, cat: Cat::Languages, about: "Zig version.", opts: LANG },
+    Info { name: "c", label: "C", icon: ic::CODE, cat: Cat::Languages, about: "C compiler version.", opts: LANG },
+    Info { name: "elixir", label: "Elixir", icon: ic::DROP, cat: Cat::Languages, about: "Elixir version.", opts: LANG },
+    Info { name: "conda", label: "Conda env", icon: ic::FLASK, cat: Cat::Languages, about: "The active conda environment.", opts: &[] },
+    Info { name: "package", label: "Package version", icon: ic::PACKAGE, cat: Cat::Languages, about: "The version in package.json, Cargo.toml and friends.", opts: &[] },
+    Info { name: "battery", label: "Battery", icon: ic::BATTERY_MEDIUM, cat: Cat::System, about: "Battery level when it's low.", opts: &[] },
+    Info { name: "memory_usage", label: "Memory", icon: ic::CPU, cat: Cat::System, about: "RAM in use.", opts: &[o("threshold", "Show above (%)", Kind::Number, "Only show when usage is higher")] },
+    Info { name: "localip", label: "Local IP", icon: ic::WIFI_HIGH, cat: Cat::System, about: "This machine's IP address.", opts: &[o("ssh_only", "Only over SSH", Kind::Bool, "")] },
+    Info { name: "sudo", label: "Admin rights", icon: ic::SHIELD_CHECK, cat: Cat::System, about: "Shown while elevated.", opts: &[] },
+    Info { name: "shlvl", label: "Shell depth", icon: ic::STACK, cat: Cat::System, about: "How many shells deep you are.", opts: &[] },
+    Info { name: "env_var", label: "Environment variable", icon: ic::BRACKETS_CURLY, cat: Cat::System, about: "The value of a variable you choose.", opts: &[o("variable", "Variable", Kind::Text, "e.g. NODE_ENV")] },
+    Info { name: "docker_context", label: "Docker context", icon: ic::CUBE, cat: Cat::Cloud, about: "The active Docker context.", opts: &[] },
+    Info { name: "container", label: "Container", icon: ic::CUBE, cat: Cat::Cloud, about: "Shown inside a container.", opts: &[] },
+    Info { name: "kubernetes", label: "Kubernetes", icon: ic::STEERING_WHEEL, cat: Cat::Cloud, about: "Current cluster and namespace.", opts: &[] },
+    Info { name: "aws", label: "AWS", icon: ic::CLOUD, cat: Cat::Cloud, about: "Active AWS profile and region.", opts: &[] },
+    Info { name: "gcloud", label: "Google Cloud", icon: ic::CLOUD, cat: Cat::Cloud, about: "Active gcloud account and project.", opts: &[] },
+    Info { name: "terraform", label: "Terraform", icon: ic::STACK_SIMPLE, cat: Cat::Cloud, about: "Terraform workspace.", opts: &[] },
+];
+
+pub fn info(name: &str) -> Option<&'static Info> {
+    let base = name.split('.').next().unwrap_or(name);
+    MODULES.iter().find(|m| m.name == base)
+}
+
+/// "truncation_length" → "Truncation length".
+pub fn humanize(key: &str) -> String {
+    let s = key.replace('_', " ");
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+        None => s,
+    }
+}
+
+pub fn label(name: &str) -> String {
+    match info(name) {
+        Some(i) if !name.contains('.') => i.label.to_string(),
+        Some(i) => format!("{} › {}", i.label, humanize(name.rsplit('.').next().unwrap_or(name))),
+        None => humanize(name),
+    }
+}
+
+pub fn icon(name: &str) -> &'static str {
+    info(name).map(|i| i.icon).unwrap_or(ic::PUZZLE_PIECE)
+}
+
+/// Every option worth offering for a module: its own first, then the shared ones.
+pub fn suggested(name: &str) -> Vec<&'static Opt> {
+    let own = info(name).map(|i| i.opts).unwrap_or(&[]);
+    if name == "line_break" || name == "fill" {
+        return own.iter().collect();
+    }
+    own.iter().chain(COMMON.iter()).collect()
+}
+
+pub fn opt(name: &str, key: &str) -> Option<&'static Opt> {
+    suggested(name).into_iter().find(|o| o.key == key)
+}
+
+// ── Styles: "bold fg:#ff0000 bg:blue italic" ───────────────────────────────
+
+#[derive(Clone, Default, PartialEq)]
+pub struct Style {
+    pub fg: Option<String>,
+    pub bg: Option<String>,
+    pub bold: bool,
+    pub italic: bool,
+    pub dimmed: bool,
+    pub underline: bool,
+}
+
+pub fn parse_style(s: &str) -> Style {
+    let mut st = Style::default();
+    for w in s.split_whitespace() {
+        let lw = w.to_lowercase();
+        match lw.as_str() {
+            "bold" => st.bold = true,
+            "italic" => st.italic = true,
+            "dimmed" => st.dimmed = true,
+            "underline" => st.underline = true,
+            "none" => {}
+            _ => {
+                if let Some(c) = lw.strip_prefix("bg:") {
+                    st.bg = Some(c.to_string());
+                } else if let Some(c) = lw.strip_prefix("fg:") {
+                    st.fg = Some(c.to_string());
+                } else {
+                    st.fg = Some(lw);
+                }
+            }
+        }
+    }
+    st
+}
+
+pub fn join_style(st: &Style) -> String {
+    let mut v: Vec<String> = vec![];
+    if st.bold {
+        v.push("bold".into());
+    }
+    if st.italic {
+        v.push("italic".into());
+    }
+    if st.dimmed {
+        v.push("dimmed".into());
+    }
+    if st.underline {
+        v.push("underline".into());
+    }
+    if let Some(f) = &st.fg {
+        v.push(f.clone());
+    }
+    if let Some(b) = &st.bg {
+        v.push(format!("bg:{b}"));
+    }
+    v.join(" ")
+}
+
+/// A literal format piece like `[╭─](bold green)` split into its text and style.
+pub fn split_styled(t: &str) -> Option<(String, String)> {
+    let t = t.trim_end();
+    let rest = t.strip_prefix('[')?;
+    let close = rest.find("](")?;
+    let text = &rest[..close];
+    let style = rest[close + 2..].strip_suffix(')')?;
+    Some((text.to_string(), style.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn style_roundtrip() {
+        let s = parse_style("bold fg:#a6e3a1 bg:surface0");
+        assert!(s.bold);
+        assert_eq!(s.fg.as_deref(), Some("#a6e3a1"));
+        assert_eq!(join_style(&s), "bold #a6e3a1 bg:surface0");
+    }
+    #[test]
+    fn styled_text() {
+        assert_eq!(split_styled("[╭─](bold green)"), Some(("╭─".into(), "bold green".into())));
+        assert_eq!(split_styled("plain"), None);
+    }
+}

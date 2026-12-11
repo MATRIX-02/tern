@@ -1,8 +1,10 @@
+mod prompt_parts;
+use prompt_parts::prompt_modules;
 use crate::app::{App, Page, PromptTab, ToastKind, layout_ansi};
 use crate::config::{Alias, Command, Density, Project, Session, Tab};
 use crate::kit::{self, Kind};
 use crate::live::{Listener, port_in_command};
-use crate::prompt::{KNOWN_MODULES, Scalar, Token};
+use crate::prompt::{Scalar, Token};
 use crate::theme::{self, Flavour, Palette, color_to_hex, hex_to_color, mix};
 use crate::generate;
 use eframe::egui::{self, Align, Color32, CornerRadius, Layout, RichText, Sense, TextStyle, Ui, vec2};
@@ -279,6 +281,15 @@ pub fn projects(app: &mut App, ui: &mut Ui) {
             let tint = pal.get(&p.color);
             let tint = if tint == Color32::MAGENTA { pal.accent } else { tint };
             let row_top = ui.cursor().min;
+            // Register the row-wide click first (using last frame's height) so the buttons drawn on top win.
+            let row_id = ui.scope_id().with(("prow", i));
+            let prev_h: f32 = ui.data(|d| d.get_temp(row_id)).unwrap_or(0.0);
+            if prev_h > 0.0 {
+                let rr = egui::Rect::from_min_size(row_top, vec2(ui.max_rect().right() - row_top.x, prev_h));
+                if ui.interact(rr, row_id, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    app.preview_project = p.key.clone();
+                }
+            }
 
             let r = ui.horizontal(|ui| {
                 kit::dot(ui, tint, "");
@@ -313,10 +324,8 @@ pub fn projects(app: &mut App, ui: &mut Ui) {
                     }
                 });
             });
-            let row_rect = egui::Rect::from_min_max(row_top, egui::pos2(ui.max_rect().right(), r.response.rect.bottom()));
-            if ui.interact(row_rect, ui.id().with(("prow", i)), Sense::click()).clicked() {
-                app.preview_project = p.key.clone();
-            }
+            let h = r.response.rect.bottom() - row_top.y;
+            ui.data_mut(|d| d.insert_temp(row_id, h));
 
             if app.editing_project == Some(i) {
                 ui.add_space(8.0);
@@ -639,195 +648,6 @@ fn notice(ui: &mut Ui, pal: &Palette, icon: &str, text: &str, action: Option<(&s
                 }
             });
         });
-}
-
-fn prompt_modules(app: &mut App, ui: &mut Ui) {
-    let pal = app.pal.clone();
-    let mut tokens = app.prompt.tokens();
-    let mut changed_tokens = false;
-    let mut toggles: Vec<(String, bool)> = vec![];
-
-    ui.columns(2, |cols| {
-        // Left: format order
-        let ui = &mut cols[0];
-        kit::panel(ui, &pal, |ui| {
-            ui.horizontal(|ui| {
-                kit::label_caps(ui, &pal, "ORDER");
-                ui.label(RichText::new("· the format line, top to bottom").small().color(pal.faint()));
-            });
-            ui.add_space(6.0);
-            let n = tokens.len();
-            let mut swap: Option<(usize, usize)> = None;
-            let mut remove: Option<usize> = None;
-            for i in 0..n {
-                ui.horizontal(|ui| {
-                    match &mut tokens[i] {
-                        Token::Module(name) => {
-                            let sel = app.sel_module.as_deref() == Some(name.as_str());
-                            let enabled = app.prompt.enabled(name);
-                            let mut on = enabled;
-                            if kit::switch(ui, &pal, &mut on).changed() {
-                                toggles.push((name.clone(), on));
-                            }
-                            let label = mono(format!("${name}")).color(if sel { pal.accent } else if enabled { pal.text() } else { pal.faint() });
-                            let r = kit::select_cell(ui, &pal, 190.0, label, sel);
-                            if r.clicked() {
-                                app.sel_module = Some(name.clone());
-                            }
-                        }
-                        Token::Text(t) => {
-                            ui.add_space(42.0);
-                            if kit::text_field(ui, t, "literal text", 150.0, true).changed() {
-                                changed_tokens = true;
-                            }
-                        }
-                    }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if kit::icon_button(ui, &pal, ic::X, "Remove from format").clicked() {
-                            remove = Some(i);
-                        }
-                        ui.add_enabled_ui(i + 1 < n, |ui| {
-                            if kit::icon_button(ui, &pal, ic::CARET_DOWN, "Move later").clicked() {
-                                swap = Some((i, i + 1));
-                            }
-                        });
-                        ui.add_enabled_ui(i > 0, |ui| {
-                            if kit::icon_button(ui, &pal, ic::CARET_UP, "Move earlier").clicked() {
-                                swap = Some((i, i - 1));
-                            }
-                        });
-                    });
-                });
-            }
-            if let Some((a, b)) = swap {
-                tokens.swap(a, b);
-                changed_tokens = true;
-            }
-            if let Some(i) = remove {
-                tokens.remove(i);
-                changed_tokens = true;
-            }
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                let present: Vec<String> = tokens.iter().filter_map(|t| if let Token::Module(m) = t { Some(m.clone()) } else { None }).collect();
-                egui::ComboBox::from_id_salt("add-module")
-                    .width(170.0)
-                    .selected_text(if app.new_module.is_empty() { "Add module…".to_string() } else { app.new_module.clone() })
-                    .show_ui(ui, |ui| {
-                        for m in KNOWN_MODULES.iter().filter(|m| !present.iter().any(|p| p == *m)) {
-                            ui.selectable_value(&mut app.new_module, m.to_string(), *m);
-                        }
-                    });
-                ui.add_enabled_ui(!app.new_module.is_empty(), |ui| {
-                    if kit::button(ui, &pal, Kind::Secondary, Some(ic::PLUS), "Add").clicked() {
-                        // Insert before $line_break if there is one, so it lands on the first line.
-                        let at = tokens.iter().position(|t| matches!(t, Token::Module(m) if m == "line_break")).unwrap_or(tokens.len());
-                        tokens.insert(at, Token::Module(app.new_module.clone()));
-                        app.sel_module = Some(std::mem::take(&mut app.new_module));
-                        changed_tokens = true;
-                    }
-                });
-                if kit::button(ui, &pal, Kind::Ghost, Some(ic::TEXT_AA), "Text").clicked() {
-                    tokens.push(Token::Text(" ".into()));
-                    changed_tokens = true;
-                }
-            });
-        });
-
-        // Right: options for the selected module
-        let ui = &mut cols[1];
-        kit::panel(ui, &pal, |ui| {
-            let Some(module) = app.sel_module.clone() else {
-                kit::label_caps(ui, &pal, "OPTIONS");
-                ui.add_space(6.0);
-                ui.label(RichText::new("Pick a module on the left to edit its format, style and symbols.").color(pal.sub()));
-                return;
-            };
-            ui.horizontal(|ui| {
-                ui.label(mono(format!("[{module}]")).color(pal.accent));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let url = format!("https://starship.rs/config/#{}", module.split('.').next().unwrap_or("").replace('_', "-"));
-                    if kit::icon_button(ui, &pal, ic::ARROW_SQUARE_OUT, "Open Starship docs for this module").clicked() {
-                        let _ = open::that(url);
-                    }
-                });
-            });
-            ui.add_space(6.0);
-            let (opts, nested) = app.prompt.options(&module);
-            if opts.is_empty() && nested.is_empty() {
-                ui.label(RichText::new("Using Starship's defaults. Add an option below to override one.").color(pal.sub()));
-            }
-            let mut set: Vec<(String, Scalar)> = vec![];
-            let mut del: Option<String> = None;
-            egui::Grid::new(("opts", &module)).num_columns(3).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
-                for (k, v) in opts {
-                    ui.label(mono(&k).color(pal.sub()));
-                    match v {
-                        Scalar::Str(mut s) => {
-                            if kit::text_field(ui, &mut s, "", (ui.available_width() - 44.0).max(120.0), true).changed() {
-                                set.push((k.clone(), Scalar::Str(s)));
-                            }
-                        }
-                        Scalar::Bool(mut b) => {
-                            if kit::switch(ui, &pal, &mut b).changed() {
-                                set.push((k.clone(), Scalar::Bool(b)));
-                            }
-                        }
-                        Scalar::Int(mut i) => {
-                            if ui.add(egui::DragValue::new(&mut i)).changed() {
-                                set.push((k.clone(), Scalar::Int(i)));
-                            }
-                        }
-                        Scalar::Float(mut f) => {
-                            if ui.add(egui::DragValue::new(&mut f).speed(0.1)).changed() {
-                                set.push((k.clone(), Scalar::Float(f)));
-                            }
-                        }
-                    }
-                    if kit::icon_button(ui, &pal, ic::X, "Remove option (use default)").clicked() {
-                        del = Some(k.clone());
-                    }
-                    ui.end_row();
-                }
-            });
-            for (k, v) in set {
-                app.prompt.set_option(&module, &k, &v);
-            }
-            if let Some(k) = del {
-                app.prompt.remove_option(&module, &k);
-            }
-            for n in nested {
-                if kit::button(ui, &pal, Kind::Ghost, Some(ic::CARET_RIGHT), &format!("[{n}]")).clicked() {
-                    app.sel_module = Some(n);
-                }
-            }
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                kit::text_field(ui, &mut app.new_option, "option, e.g. style", 170.0, true);
-                ui.add_enabled_ui(!app.new_option.trim().is_empty(), |ui| {
-                    if kit::button(ui, &pal, Kind::Secondary, Some(ic::PLUS), "Add option").clicked() {
-                        let k = std::mem::take(&mut app.new_option).trim().to_string();
-                        let v = if k == "disabled" || k.starts_with("show_") || k.ends_with("_only") { Scalar::Bool(false) } else { Scalar::Str(String::new()) };
-                        app.prompt.set_option(&module, &k, &v);
-                    }
-                });
-            });
-            if module.contains('.') {
-                ui.add_space(4.0);
-                let parent = module.rsplit_once('.').map(|(p, _)| p.to_string()).unwrap_or_default();
-                if kit::button(ui, &pal, Kind::Ghost, Some(ic::CARET_UP), &format!("Back to [{parent}]")).clicked() {
-                    app.sel_module = Some(parent);
-                }
-            }
-        });
-    });
-
-    for (m, on) in toggles {
-        app.prompt.set_enabled(&m, on);
-    }
-    if changed_tokens {
-        app.prompt.set_tokens(&tokens);
-    }
 }
 
 fn prompt_palette(app: &mut App, ui: &mut Ui) {

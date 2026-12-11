@@ -134,6 +134,7 @@ pub struct App {
     pub prompt_tab: PromptTab,
     pub new_option: String,
     pub new_module: String,
+    pub module_picker: bool,
     pub confirm_profile: bool,
     pub show_generated: bool,
     pub first_run_note: Option<String>,
@@ -230,6 +231,7 @@ impl App {
             prompt_tab: PromptTab::Modules,
             new_option: String::new(),
             new_module: String::new(),
+            module_picker: false,
             confirm_profile: false,
             show_generated: false,
             first_run_note,
@@ -238,6 +240,9 @@ impl App {
             app.toast(ToastKind::Info, n);
         }
         app.apply_look(&cc.egui_ctx);
+        if let Some(m) = args.iter().position(|a| a == "--select").and_then(|i| args.get(i + 1)) {
+            app.sel_module = Some(m.clone());
+        }
         if args.iter().any(|a| a == "--palette") {
             app.open_palette();
         }
@@ -352,7 +357,7 @@ impl App {
 
     pub fn open_terminal(&mut self, key: &str) {
         let Some(p) = self.cfg.project(key).cloned() else { return };
-        match launch::open_tabs(&self.cfg, &[(&p, "")]) {
+        match launch::open_tabs(&self.cfg, None, &[(&p, "")]) {
             Ok(_) => self.toast(ToastKind::Ok, format!("Opened a tab in {}.", p.title)),
             Err(e) => self.toast(ToastKind::Err, format!("Couldn't open a terminal: {e:#}")),
         }

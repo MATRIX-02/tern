@@ -205,7 +205,11 @@ impl App {
             Page::Sessions => self.open_session.and_then(|i| self.cfg.sessions.get(i)).map(|s| s.name.clone()),
             Page::Prompt => Some(
                 match self.prompt_tab {
-                    PromptTab::Modules => self.sel_module.clone().unwrap_or_else(|| "Modules".into()),
+                    PromptTab::Modules => match self.sel_module.as_deref() {
+                        None => "Modules".into(),
+                        Some(s) if s.starts_with("#text:") => "Text or symbol".into(),
+                        Some(s) => crate::modules::label(s),
+                    },
                     PromptTab::Palette => "Palette".into(),
                     PromptTab::Toml => "starship.toml".into(),
                 },

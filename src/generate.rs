@@ -160,13 +160,16 @@ const SESSIONS: &str = r#"function Start-Session {
         if (-not $project) { Write-Host "Skipping unknown project '$($tab.Project)'" -ForegroundColor Red; continue }
         $tmp = Join-Path $env:TEMP ("tern-" + [guid]::NewGuid().ToString('N') + '.ps1')
         @("Set-Location -LiteralPath '$($project.Path.Replace("'", "''"))'",
-          "`$Host.UI.RawUI.WindowTitle = '$($tab.Project) | $($project.Title.Replace("'", "''"))'",
+          "`$Host.UI.RawUI.WindowTitle = '$($name.Replace("'", "''")) · $($project.Title.Replace("'", "''"))'",
           $tab.Command) | Set-Content -Path $tmp -Encoding utf8
         if (-not $first) { $wtArgs += ';' }
-        $wtArgs += @('new-tab', '--title', "$($tab.Project) | $($project.Title)", '-d', $project.Path, $TernShell, '-NoExit', '-File', $tmp)
+        $wtArgs += @('new-tab', '--title', "$name · $($project.Title)", '--suppressApplicationTitle', '-d', $project.Path, $TernShell, '-NoExit', '-File', $tmp)
         $first = $false
     }
-    if (-not $first) { & wt @wtArgs }
+    if (-not $first) {
+        if ($TernSessions[$name].Count -gt 1) { $wtArgs += @(';', 'focus-tab', '-t', '0') }
+        & wt @wtArgs
+    }
 }
 Set-Alias ss Start-Session
 Register-ArgumentCompleter -CommandName Start-Session, ss -ParameterName name -ScriptBlock {

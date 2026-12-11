@@ -10,11 +10,11 @@ fn ps_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
 }
 
-fn tab_script(p: &Project, command: &str) -> Result<std::path::PathBuf> {
+fn tab_script(p: &Project, title: &str, command: &str) -> Result<std::path::PathBuf> {
     let mut body = format!(
         "Set-Location -LiteralPath {}\n$Host.UI.RawUI.WindowTitle = {}\n",
         ps_quote(&p.path),
-        ps_quote(&format!("{} | {}", p.key, p.title))
+        ps_quote(title)
     );
     body.push_str(command);
     body.push('\n');
@@ -30,25 +30,37 @@ fn nonce() -> u128 {
 }
 
 /// Open tabs for (project, command) pairs in one `wt` invocation so they stay in order.
-pub fn open_tabs(cfg: &Config, tabs: &[(&Project, &str)]) -> Result<usize> {
+/// With a session name, every tab is titled `<session> · <project>` and the title is pinned
+/// (`--suppressApplicationTitle`) so the shell or prompt can't overwrite it; the first tab is focused.
+pub fn open_tabs(cfg: &Config, session: Option<&str>, tabs: &[(&Project, &str)]) -> Result<usize> {
     let mut args: Vec<String> = vec!["-w".into(), cfg.terminal.window.clone()];
     let mut n = 0;
     for (p, cmd) in tabs {
         if n > 0 {
             args.push(";".into());
         }
-        args.extend(["new-tab".into(), "--title".into(), format!("{} | {}", p.key, p.title)]);
+        let title = match session {
+            Some(s) => format!("{s} · {}", p.title),
+            None => format!("{} | {}", p.key, p.title),
+        };
+        args.extend(["new-tab".into(), "--title".into(), title.clone()]);
+        if session.is_some() {
+            args.push("--suppressApplicationTitle".into());
+        }
         args.extend(["-d".into(), p.path.clone()]);
         if cmd.trim().is_empty() {
             args.push(cfg.terminal.shell.clone());
         } else {
-            let script = tab_script(p, cmd)?;
+            let script = tab_script(p, &title, cmd)?;
             args.extend([cfg.terminal.shell.clone(), "-NoExit".into(), "-File".into(), script.display().to_string()]);
         }
         n += 1;
     }
     if n == 0 {
         bail!("nothing to open");
+    }
+    if session.is_some() && n > 1 {
+        args.extend([";".into(), "focus-tab".into(), "-t".into(), "0".into()]);
     }
     Command::new("wt").args(&args).creation_flags(CREATE_NO_WINDOW).spawn().context("starting Windows Terminal (wt.exe)")?;
     Ok(n)
@@ -63,7 +75,7 @@ pub fn launch_session(cfg: &Config, s: &Session) -> Result<(usize, Vec<String>)>
             None => missing.push(t.project.clone()),
         }
     }
-    let n = open_tabs(cfg, &tabs)?;
+    let n = open_tabs(cfg, Some(&s.name), &tabs)?;
     Ok((n, missing))
 }
 
