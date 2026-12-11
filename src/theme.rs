@@ -16,16 +16,21 @@ pub const ACCENTS: [&str; 14] = [
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Flavour {
+    #[default]
+    Graphite,
+    Porcelain,
     Latte,
     Frappe,
     Macchiato,
-    #[default]
     Mocha,
 }
 impl Flavour {
-    pub const ALL: [Flavour; 4] = [Flavour::Mocha, Flavour::Macchiato, Flavour::Frappe, Flavour::Latte];
+    pub const ALL: [Flavour; 6] =
+        [Flavour::Graphite, Flavour::Porcelain, Flavour::Mocha, Flavour::Macchiato, Flavour::Frappe, Flavour::Latte];
     pub fn label(self) -> &'static str {
         match self {
+            Flavour::Graphite => "Graphite",
+            Flavour::Porcelain => "Porcelain",
             Flavour::Latte => "Latte",
             Flavour::Frappe => "Frappé",
             Flavour::Macchiato => "Macchiato",
@@ -33,10 +38,21 @@ impl Flavour {
         }
     }
     pub fn is_dark(self) -> bool {
-        self != Flavour::Latte
+        !matches!(self, Flavour::Latte | Flavour::Porcelain)
     }
     fn hex(self) -> [u32; 26] {
         match self {
+            // Neutral greys (no tint) with Mocha accents: the rustyfiles-style default.
+            Flavour::Graphite => [
+                0xf5e0dc, 0xf2cdcd, 0xf5c2e7, 0xcba6f7, 0xf38ba8, 0xeba0ac, 0xfab387, 0xf9e2af, 0xa6e3a1, 0x94e2d5,
+                0x89dceb, 0x74c7ec, 0x89b4fa, 0xb4befe, 0xececec, 0xc9c9c9, 0xa9a9a9, 0x8e8e8e, 0x7a7a7a, 0x656565,
+                0x4a4a4a, 0x393939, 0x2c2c2c, 0x202020, 0x1a1a1a, 0x141414,
+            ],
+            Flavour::Porcelain => [
+                0xdc8a78, 0xdd7878, 0xea76cb, 0x8839ef, 0xd20f39, 0xe64553, 0xfe640b, 0xdf8e1d, 0x40a02b, 0x179299,
+                0x04a5e5, 0x209fb5, 0x1e66f5, 0x7287fd, 0x1b1b1b, 0x383838, 0x5a5a5a, 0x6b6b6b, 0x7d7d7d, 0x919191,
+                0xbababa, 0xd4d4d4, 0xe4e4e4, 0xfbfbfb, 0xf3f3f3, 0xeaeaea,
+            ],
             Flavour::Mocha => [
                 0xf5e0dc, 0xf2cdcd, 0xf5c2e7, 0xcba6f7, 0xf38ba8, 0xeba0ac, 0xfab387, 0xf9e2af, 0xa6e3a1, 0x94e2d5,
                 0x89dceb, 0x74c7ec, 0x89b4fa, 0xb4befe, 0xcdd6f4, 0xbac2de, 0xa6adc8, 0x9399b2, 0x7f849c, 0x6c7086,
@@ -236,4 +252,15 @@ pub fn apply(ctx: &egui::Context, p: &Palette, m: Metrics, motion: bool) {
         ]
         .into();
     });
+}
+
+/// A 1px structural line: text colour at low alpha, so it works on any surface and over Mica.
+pub fn hairline(p: &Palette) -> Color32 {
+    let t = p.text();
+    Color32::from_rgba_unmultiplied(t.r(), t.g(), t.b(), if p.dark { 22 } else { 30 })
+}
+
+/// A surface fill that lets Mica through when the window is translucent.
+pub fn glass(c: Color32, translucent: bool, alpha: u8) -> Color32 {
+    if translucent { Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), alpha) } else { c }
 }

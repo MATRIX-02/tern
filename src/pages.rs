@@ -1250,6 +1250,13 @@ pub fn appearance(app: &mut App, ui: &mut Ui) {
                 ui.label(RichText::new("Animations").color(pal.text()));
                 kit::switch(ui, &pal, &mut a.motion);
                 ui.end_row();
+                ui.label(RichText::new("Mica backdrop").color(pal.text()))
+                    .on_hover_text("Windows 11: let the desktop tint show through the sidebar and title bar");
+                kit::switch(ui, &pal, &mut a.translucent);
+                ui.end_row();
+                ui.label(RichText::new("Sidebar").color(pal.text())).on_hover_text("Ctrl B");
+                kit::switch(ui, &pal, &mut a.sidebar_open);
+                ui.end_row();
                 ui.label(RichText::new("Open on").color(pal.text()));
                 egui::ComboBox::from_id_salt("start").selected_text(Page::from_key(&a.start_page).label()).show_ui(ui, |ui| {
                     for p in Page::ALL {

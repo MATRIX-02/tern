@@ -8,6 +8,8 @@ use eframe::egui::{
     self, Align, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Key, Layout, Margin, RichText, Sense,
     Stroke, TextFormat, Ui, text::LayoutJob, vec2,
 };
+mod chrome;
+
 use egui_phosphor::regular as ic;
 use fuzzy_matcher::FuzzyMatcher;
 use fuzzy_matcher::skim::SkimMatcherV2;
@@ -114,6 +116,7 @@ pub struct App {
     pub saved_at: Option<Instant>,
     pub save_error: Option<String>,
     logo: Option<egui::TextureHandle>,
+    backdrop: Option<(bool, bool)>,
     palette_open: bool,
     palette_query: String,
     palette_sel: usize,
@@ -210,6 +213,7 @@ impl App {
             saved_at: None,
             save_error: None,
             logo,
+            backdrop: None,
             palette_open: false,
             palette_query: String::new(),
             palette_sel: 0,
@@ -374,99 +378,6 @@ impl App {
     }
 
     // ── Chrome ────────────────────────────────────────────────────────────────
-
-    fn rail(&mut self, ui: &mut Ui) {
-        let pal = self.pal.clone();
-        ui.add_space(18.0);
-        ui.horizontal(|ui| {
-            ui.add_space(6.0);
-            if let Some(t) = &self.logo {
-                ui.add(egui::Image::new(t).fit_to_exact_size(vec2(30.0, 30.0)).corner_radius(CornerRadius::same(7)));
-            }
-            ui.add_space(2.0);
-            ui.label(RichText::new("Tern").size(19.0).family(FontFamily::Name("semibold".into())).color(pal.text()));
-        });
-        ui.add_space(22.0);
-        for (i, p) in Page::ALL.into_iter().enumerate() {
-            let selected = self.page == p;
-            let h = 36.0;
-            let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
-            let t = ui.ctx().animate_bool_with_time(resp.id, resp.hovered() || selected, 0.12);
-            let bg = if selected { pal.surface0() } else { pal.surface0().gamma_multiply(0.55 * t) };
-            ui.painter().rect_filled(rect, kit::radius(ui), bg);
-            let fg = if selected { pal.text() } else { mix(pal.sub(), pal.text(), t) };
-            let icon_col = if selected { pal.accent } else { fg };
-            ui.painter().text(rect.left_center() + vec2(14.0, 0.0), egui::Align2::LEFT_CENTER, p.icon(), FontId::proportional(17.0), icon_col);
-            ui.painter().text(rect.left_center() + vec2(42.0, 0.0), egui::Align2::LEFT_CENTER, p.label(), FontId::proportional(14.0), fg);
-            ui.painter().text(
-                rect.right_center() - vec2(12.0, 0.0),
-                egui::Align2::RIGHT_CENTER,
-                format!("Ctrl {}", i + 1),
-                FontId::monospace(11.0),
-                pal.faint().gamma_multiply(t),
-            );
-            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                self.page = p;
-            }
-            ui.add_space(2.0);
-        }
-
-        ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-            ui.add_space(14.0);
-            // Save state
-            let (txt, col) = if let Some(e) = &self.save_error {
-                (format!("{}  Not saved", ic::WARNING), pal.err()).also_tip(ui, e)
-            } else if self.is_dirty() {
-                (format!("{}  Saving…", ic::CIRCLE), pal.warn())
-            } else {
-                (format!("{}  Saved", ic::CHECK), pal.sub())
-            };
-            ui.horizontal(|ui| {
-                ui.add_space(8.0);
-                ui.label(RichText::new(txt).small().color(col));
-            });
-            ui.add_space(6.0);
-            let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
-            let t = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
-            ui.painter().rect_filled(rect, kit::radius(ui), mix(pal.mantle(), pal.surface0(), 0.5 + 0.5 * t));
-            ui.painter().text(rect.left_center() + vec2(12.0, 0.0), egui::Align2::LEFT_CENTER, format!("{}  Search", ic::MAGNIFYING_GLASS), FontId::proportional(13.0), pal.sub());
-            ui.painter().text(rect.right_center() - vec2(10.0, 0.0), egui::Align2::RIGHT_CENTER, "Ctrl K", FontId::monospace(11.0), pal.faint());
-            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                self.open_palette();
-            }
-        });
-    }
-
-    fn prompt_strip(&mut self, ui: &mut Ui) {
-        let pal = self.pal.clone();
-        let term = self.term_palette();
-        let st = self.preview.state.lock().unwrap();
-        let result = st.result.clone();
-        drop(st);
-        ui.horizontal_centered(|ui| {
-            ui.add_space(4.0);
-            kit::label_caps(ui, &term, "PROMPT");
-            ui.add_space(6.0);
-            match result {
-                Some(Ok(spans)) => {
-                    // The strip shows the first line only; the Prompt page shows both.
-                    let first: Vec<(String, Sgr)> = first_line(&spans);
-                    let mut job = layout_ansi(&first, &term, 13.5);
-                    job.wrap = egui::text::TextWrapping::truncate_at_width(ui.available_width());
-                    let r = ui.add(egui::Label::new(job).sense(Sense::click()));
-                    if r.on_hover_text("Edit your prompt").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                        self.page = Page::Prompt;
-                    }
-                }
-                Some(Err(e)) => {
-                    ui.add(egui::Label::new(RichText::new(format!("{}  {e}", ic::WARNING)).small().color(pal.err())).truncate());
-                }
-                None => {
-                    ui.label(RichText::new("Rendering…").small().color(pal.faint()));
-                }
-            }
-        });
-    }
 
     fn update_preview(&mut self, ctx: &egui::Context) {
         let cwd = self.cfg.project(&self.preview_project).map(|p| p.path.clone()).unwrap_or_default();
@@ -681,89 +592,10 @@ impl App {
     }
 }
 
-trait AlsoTip {
-    fn also_tip(self, ui: &Ui, tip: &str) -> Self;
-}
-impl AlsoTip for (String, Color32) {
-    fn also_tip(self, _ui: &Ui, _tip: &str) -> Self {
-        self
-    }
-}
-
 pub fn ease_out(t: f32) -> f32 {
     1.0 - (1.0 - t).powi(3)
 }
 
-impl eframe::App for App {
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.apply_look(ctx);
-    }
-
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
-        self.shortcuts(&ctx);
-        self.live.set_project_paths(self.cfg.projects.iter().map(|p| p.path.clone()).collect());
-        if self.cfg.project(&self.preview_project).is_none() {
-            self.preview_project = self.cfg.projects.first().map(|p| p.key.clone()).unwrap_or_default();
-        }
-        let pal = self.pal.clone();
-
-        egui::Panel::left("rail")
-            .exact_size(212.0)
-            .resizable(false)
-            .show_separator_line(false)
-            .frame(egui::Frame::new().fill(pal.crust()).inner_margin(Margin::symmetric(12, 0)))
-            .show(ui, |ui| self.rail(ui));
-
-        egui::Panel::bottom("strip")
-            .exact_size(40.0)
-            .resizable(false)
-            .show_separator_line(false)
-            .frame(egui::Frame::new().fill(self.term_palette().mantle()).inner_margin(Margin::symmetric(20, 0)))
-            .show(ui, |ui| self.prompt_strip(ui));
-
-        egui::CentralPanel::no_frame()
-            .frame(egui::Frame::new().fill(pal.base()).inner_margin(Margin { left: 32, right: 20, top: 22, bottom: 0 }))
-            .show(ui, |ui| {
-                egui::ScrollArea::vertical().id_salt(self.page.key()).auto_shrink([false, false]).show(ui, |ui| {
-                    // Keep 12px clear of the floating scrollbar; cap and centre the column on wide windows.
-                    let avail = ui.available_width() - 12.0;
-                    let w = avail.min(1180.0);
-                    let pad = ((avail - w) / 2.0).max(0.0);
-                    ui.horizontal_top(|ui| {
-                        ui.add_space(pad);
-                        ui.vertical(|ui| {
-                            ui.set_max_width(w);
-                            ui.set_min_width(w);
-                            match self.page {
-                                Page::Sessions => crate::pages::sessions(self, ui),
-                                Page::Projects => crate::pages::projects(self, ui),
-                                Page::Ports => crate::pages::ports(self, ui),
-                                Page::Prompt => crate::pages::prompt(self, ui),
-                                Page::Shell => crate::pages::shell(self, ui),
-                                Page::Appearance => crate::pages::appearance(self, ui),
-                            }
-                            ui.add_space(28.0);
-                        });
-                    });
-                });
-            });
-
-        self.palette_ui(&ctx);
-        self.toasts(&ctx);
-        self.update_preview(&ctx);
-        self.autosave();
-        if self.is_dirty() {
-            ctx.request_repaint_after(Duration::from_millis(250));
-        }
-    }
-
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        if self.is_dirty() {
-            self.save_now();
-        }
-    }
-}
 
 // ── Prompt rendering helpers ──────────────────────────────────────────────────
 

@@ -43,7 +43,7 @@ To undo, copy the backup back over `$PROFILE`.
 - **Ports:** listening dev servers with the session they belong to. Stop one, or free a port by number.
 - **Prompt:** reorder and toggle Starship modules, edit any module option, edit palette colours, or edit the raw TOML. The preview runs the real `starship` binary.
 - **Shell:** built-in commands (`g`, `ss`, `kill-port`, `act`, `predict`, `reload`), PSReadLine suggestions, terminal target, your own functions and aliases, and extra PowerShell.
-- **Appearance:** Catppuccin flavour, accent (or any colour), per-colour overrides, density, zoom, corner radius, fonts and animations.
+- **Appearance:** theme (neutral Graphite and Porcelain, or a Catppuccin flavour), optional Windows 11 Mica backdrop, collapsible sidebar (Ctrl B), accent (or any colour), per-colour overrides, density, zoom, corner radius, fonts and animations.
 
 ## Keys
 

@@ -60,11 +60,14 @@ pub struct Appearance {
     pub prompt_font: String,
     pub motion: bool,
     pub start_page: String,
+    /// Windows 11 Mica backdrop behind the window.
+    pub translucent: bool,
+    pub sidebar_open: bool,
 }
 impl Default for Appearance {
     fn default() -> Self {
         Self {
-            flavour: Flavour::Mocha,
+            flavour: Flavour::Graphite,
             accent: "mauve".into(),
             overrides: BTreeMap::new(),
             scale: 1.0,
@@ -75,6 +78,8 @@ impl Default for Appearance {
             prompt_font: "HackNerdFont-Regular".into(),
             motion: true,
             start_page: "sessions".into(),
+            translucent: false,
+            sidebar_open: true,
         }
     }
 }

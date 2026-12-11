@@ -5,8 +5,8 @@ Mode: Operate. Tern sits next to a dark Windows Terminal and is used many times 
 ## Direction
 
 - **Thesis:** an instrument panel for the shell, not a settings dialog. Every surface shows live truth: real ports, real branches, the real prompt.
-- **World:** Catppuccin, inherited from the owner's prompt. Neutrals come from the flavour (crust rail, base content, mantle panels). One accent is used only for primary actions, selection and focus. Green, yellow and red mean live, partial and failed.
-- **Signature:** the prompt strip docked at the bottom. It shows the actual `starship` output for the selected project and stays dark even in Latte, because it is the terminal.
+- **World:** a file-manager shell (after rustyfiles): frameless window, a tab-style title bar, an address bar with breadcrumbs, a grouped sidebar sitting on the window floor, and one inset content card with a hairline edge and a status bar. Default neutrals are Graphite (dark) and Porcelain (light), untinted greys; Catppuccin flavours remain. Hairlines are text colour at low alpha. Mica is opt-in. One accent is used only for primary actions, selection and focus. Green, yellow and red mean live, partial and failed.
+- **Signature:** the live prompt in the status bar, bottom right. It shows the actual `starship` output for the selected project and stays dark even in Latte, because it is the terminal.
 
 ## Tokens (in code: `src/theme.rs`, `src/kit.rs`)
 
