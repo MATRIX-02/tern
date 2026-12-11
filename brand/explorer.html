@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Tern · Migratory Wake explorer</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.7.0/p5.min.js"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600&family=Lora:wght@400;500&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --anthropic-dark: #141413;
+            --anthropic-light: #faf9f5;
+            --anthropic-mid-gray: #b0aea5;
+            --anthropic-light-gray: #e8e6dc;
+            --anthropic-orange: #d97757;
+            --anthropic-blue: #6a9bcc;
+            --anthropic-green: #788c5d;
+        }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: 'Poppins', sans-serif; background: linear-gradient(135deg, var(--anthropic-light) 0%, #f5f3ee 100%); min-height: 100vh; color: var(--anthropic-dark); }
+        .container { display: flex; min-height: 100vh; padding: 20px; gap: 20px; }
+        .sidebar { width: 320px; flex-shrink: 0; background: rgba(255, 255, 255, 0.95); backdrop-filter: blur(10px); padding: 24px; border-radius: 12px; box-shadow: 0 10px 30px rgba(20, 20, 19, 0.1); overflow-y: auto; overflow-x: hidden; }
+        .sidebar h1 { font-family: 'Lora', serif; font-size: 24px; font-weight: 500; margin-bottom: 8px; }
+        .sidebar .subtitle { color: var(--anthropic-mid-gray); font-size: 14px; margin-bottom: 32px; line-height: 1.4; }
+        .control-section { margin-bottom: 32px; }
+        .control-section h3 { font-size: 16px; font-weight: 600; margin-bottom: 16px; display: flex; align-items: center; gap: 8px; }
+        .control-section h3::before { content: '•'; color: var(--anthropic-orange); font-weight: bold; }
+        .seed-input { width: 100%; background: var(--anthropic-light); padding: 12px; border-radius: 8px; font-family: 'Courier New', monospace; font-size: 14px; margin-bottom: 12px; border: 1px solid var(--anthropic-light-gray); text-align: center; }
+        .seed-input:focus { outline: none; border-color: var(--anthropic-orange); box-shadow: 0 0 0 2px rgba(217, 119, 87, 0.1); background: white; }
+        .seed-controls { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+        .control-group { margin-bottom: 20px; }
+        .control-group label { display: block; font-size: 14px; font-weight: 500; margin-bottom: 8px; }
+        .slider-container { display: flex; align-items: center; gap: 12px; }
+        .slider-container input[type="range"] { flex: 1; height: 4px; background: var(--anthropic-light-gray); border-radius: 2px; outline: none; -webkit-appearance: none; }
+        .slider-container input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; background: var(--anthropic-orange); border-radius: 50%; cursor: pointer; transition: transform 0.2s ease, background-color 0.2s ease; }
+        .slider-container input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.1); background: #c86641; }
+        .value-display { font-family: 'Courier New', monospace; font-size: 12px; color: var(--anthropic-mid-gray); min-width: 60px; text-align: right; font-variant-numeric: tabular-nums; }
+        .button { background: var(--anthropic-orange); color: white; border: none; padding: 10px 16px; border-radius: 6px; font-size: 14px; font-weight: 500; cursor: pointer; transition: transform 0.2s ease, background-color 0.2s ease; width: 100%; }
+        .button:hover { background: #c86641; transform: translateY(-1px); }
+        .button:active { transform: scale(0.96); }
+        .button.secondary { background: var(--anthropic-blue); }
+        .button.secondary:hover { background: #5a8bb8; }
+        .button.tertiary { background: var(--anthropic-green); }
+        .button.tertiary:hover { background: #6b7b52; }
+        .button-row { display: flex; gap: 8px; }
+        .button-row .button { flex: 1; }
+        .canvas-area { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 0; gap: 20px; }
+        #canvas-container { width: 100%; max-width: 760px; border-radius: 12px; overflow: hidden; box-shadow: 0 20px 40px rgba(20, 20, 19, 0.1); background: white; }
+        #canvas-container canvas { display: block; width: 100% !important; height: auto !important; }
+        .sizes { display: flex; align-items: flex-end; gap: 18px; color: var(--anthropic-mid-gray); font-size: 12px; }
+        .sizes figure { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+        .sizes canvas { image-rendering: pixelated; }
+        .loading { display: flex; align-items: center; justify-content: center; font-size: 18px; color: var(--anthropic-mid-gray); }
+        @media (max-width: 600px) { .container { flex-direction: column; } .sidebar { width: 100%; } .canvas-area { padding: 20px; } }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="sidebar">
+            <h1>Migratory Wake</h1>
+            <div class="subtitle">The Tern mark: nested wing chevrons, a V-formation, a wake and a shell prompt. Seeds match <code>logogen</code> exactly.</div>
+
+            <div class="control-section">
+                <h3>Seed</h3>
+                <input type="number" id="seed-input" class="seed-input" value="1873" onchange="updateSeed()">
+                <div class="seed-controls">
+                    <button class="button secondary" onclick="previousSeed()">← Prev</button>
+                    <button class="button secondary" onclick="nextSeed()">Next →</button>
+                </div>
+                <button class="button tertiary regen-button" onclick="randomSeedAndUpdate()">↻ Random</button>
+            </div>
+
+            <div class="control-section">
+                <h3>Parameters</h3>
+                <div id="param-controls"></div>
+            </div>
+
+            <div class="control-section">
+                <h3>Actions</h3>
+                <div class="button-row">
+                    <button class="button" onclick="resetParameters()">Reset</button>
+                    <button class="button secondary" onclick="saveCanvas('tern-' + params.seed, 'png')">Download PNG</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="canvas-area">
+            <div id="canvas-container"><div class="loading">Initializing generative art...</div></div>
+            <div class="sizes" id="sizes"></div>
+        </div>
+    </div>
+
+    <script>
+        // Parameters mirror src/logo.rs Params::default().
+        const SPECS = [
+            ['strokes', 'Strokes', 1, 9, 1],
+            ['spread', 'Formation spread', 0.04, 0.2, 0.005],
+            ['shrink', 'Trailing shrink', 0, 0.25, 0.01],
+            ['sweep', 'Wing sweep (°)', 15, 55, 1],
+            ['camber', 'Camber', 0, 0.35, 0.01],
+            ['asym', 'Lower-wing ratio', 0.3, 1, 0.01],
+            ['weight', 'Stroke weight', 0.015, 0.1, 0.001],
+            ['taper', 'Tip taper', 0, 0.95, 0.01],
+            ['jitter', 'Seeded jitter', 0, 1, 0.01],
+        ];
+        let params = { seed: 1873, strokes: 5, spread: 0.105, shrink: 0.15, sweep: 30, camber: 0.17, asym: 0.58, weight: 0.052, taper: 0.72, jitter: 0.35 };
+        const defaultParams = { ...params };
+        const MAUVE = [0xcb, 0xa6, 0xf7], BLUE = [0x89, 0xb4, 0xfa], TEAL = [0x94, 0xe2, 0xd5], BASE = [0x1e, 0x1e, 0x2e], CRUST = [0x11, 0x11, 0x1b];
+
+        function mulberry32(a) {
+            return function () {
+                a = (a + 0x6D2B79F5) | 0;
+                let t = Math.imul(a ^ (a >>> 15), 1 | a);
+                t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+                return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+            };
+        }
+        const lerp3 = (a, b, t) => a.map((x, i) => Math.round(x + (b[i] - x) * t));
+        const ramp = t => (t < 0.5 ? lerp3(MAUVE, BLUE, t * 2) : lerp3(BLUE, TEAL, (t - 0.5) * 2));
+        const quad = (a, c, b, t) => { const u = 1 - t; return [u * u * a[0] + 2 * u * t * c[0] + t * t * b[0], u * u * a[1] + 2 * u * t * c[1] + t * t * b[1]]; };
+        function arm(apex, ang, len, camber, side) {
+            const tip = [apex[0] - Math.cos(ang) * len, apex[1] + Math.sin(ang) * len];
+            const mid = [(apex[0] + tip[0]) / 2, (apex[1] + tip[1]) / 2];
+            const dx = tip[0] - apex[0], dy = tip[1] - apex[1], n = Math.max(Math.hypot(dx, dy), 1e-9);
+            return [apex, [mid[0] + (-dy / n) * side * camber * len, mid[1] + (dx / n) * side * camber * len], tip];
+        }
+
+        // Same algorithm as src/logo.rs: nested asymmetric wing chevrons stamped as discs.
+        function stamps(p, px) {
+            const rng = mulberry32(p.seed), sweep = p.sweep * Math.PI / 180, raw = [];
+            const n = Math.max(1, p.strokes);
+            for (let i = 0; i < n; i++) {
+                const k = n === 1 ? 0 : i / (n - 1);
+                const len = 0.62 * (1 - i * p.shrink);
+                const apex = [-i * p.spread, 0];
+                const camUp = p.camber * (1 + p.jitter * (rng() - 0.5));
+                const camLo = p.camber * 0.55 * (1 + p.jitter * (rng() - 0.5));
+                const drift = (rng() - 0.5) * (3 * Math.PI / 180) * p.jitter;
+                const up = arm(apex, -sweep, len, camUp, 1), lo = arm(apex, sweep * 1.3 + drift, len * p.asym, camLo, -1);
+                const c = ramp(k), alpha = Math.round(255 * (1 - k * 0.22)), w = p.weight * (1 - i * 0.08);
+                for (const [a, ctl, b] of [up, lo]) {
+                    const steps = Math.max(64, Math.floor(px * 1.4));
+                    for (let s = 0; s <= steps; s++) {
+                        const t = s / steps, pt = quad(a, ctl, b, t);
+                        raw.push([pt[0], pt[1], w * 0.5 * (1 - p.taper * Math.pow(t, 1.4)), c, alpha]);
+                    }
+                }
+            }
+            let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+            for (const [x, y, r] of raw) { x0 = Math.min(x0, x - r); y0 = Math.min(y0, y - r); x1 = Math.max(x1, x + r); y1 = Math.max(y1, y + r); }
+            const scale = 0.6 / Math.max(x1 - x0, y1 - y0), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+            return raw.map(([x, y, r, c, a]) => [0.5 + (x - cx) * scale - 0.01, 0.5 + (y - cy) * scale, r * scale, c, a]);
+        }
+        function forSize(px) {
+            const p = { ...params };
+            if (px <= 48) { p.strokes = Math.min(p.strokes, 3); p.weight *= 1.55; p.spread *= 1.35; }
+            return p;
+        }
+
+        function drawMark(g, size) {
+            g.clear(); g.noStroke();
+            const inset = size * 0.03, ctx = g.drawingContext;
+            const grad = ctx.createLinearGradient(0, 0, 0, size);
+            grad.addColorStop(0, `rgb(${BASE[0] + 8},${BASE[1] + 8},${BASE[2] + 12})`);
+            grad.addColorStop(1, `rgb(${CRUST})`);
+            ctx.fillStyle = grad;
+            g.rect(inset, inset, size - 2 * inset, size - 2 * inset, size * 0.23);
+            const st = stamps(forSize(size), size).reverse();
+            for (const [x, y, r, c, a] of st) {
+                if (r * size <= 0.05) continue;
+                g.fill(...lerp3(BASE, c, a / 255));
+                g.circle(x * size, y * size, r * size * 2);
+            }
+        }
+
+        let thumbs = [];
+        function setup() {
+            const canvas = createCanvas(1024, 1024);
+            canvas.parent('canvas-container');
+            pixelDensity(1);
+            noLoop();
+            buildControls();
+            const sizes = document.getElementById('sizes');
+            thumbs = [16, 24, 32, 48, 64, 128].map(s => {
+                const g = createGraphics(s, s); g.pixelDensity(1);
+                const fig = document.createElement('figure');
+                fig.appendChild(g.elt); g.elt.style.display = 'block'; g.elt.style.width = s + 'px';
+                const cap = document.createElement('figcaption'); cap.textContent = s + 'px'; fig.appendChild(cap);
+                sizes.appendChild(fig);
+                return [g, s];
+            });
+            document.querySelector('.loading').style.display = 'none';
+            initializeSystem();
+        }
+        function initializeSystem() { redraw(); }
+        function draw() {
+            background(250, 249, 245);
+            drawMark(window, 1024);
+            for (const [g, s] of thumbs) drawMark(g, s);
+        }
+
+        function buildControls() {
+            const host = document.getElementById('param-controls');
+            host.innerHTML = SPECS.map(([id, label, min, max, step]) => `
+                <div class="control-group">
+                    <label>${label}</label>
+                    <div class="slider-container">
+                        <input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${params[id]}" oninput="updateParam('${id}', this.value)">
+                        <span class="value-display" id="${id}-value">${params[id]}</span>
+                    </div>
+                </div>`).join('');
+        }
+        function updateParam(name, value) {
+            params[name] = parseFloat(value);
+            document.getElementById(name + '-value').textContent = value;
+            initializeSystem();
+        }
+
+        function updateSeedDisplay() { document.getElementById('seed-input').value = params.seed; }
+        function updateSeed() {
+            const newSeed = parseInt(document.getElementById('seed-input').value);
+            if (newSeed && newSeed > 0) { params.seed = newSeed; initializeSystem(); } else { updateSeedDisplay(); }
+        }
+        function previousSeed() { params.seed = Math.max(1, params.seed - 1); updateSeedDisplay(); initializeSystem(); }
+        function nextSeed() { params.seed = params.seed + 1; updateSeedDisplay(); initializeSystem(); }
+        function randomSeedAndUpdate() { params.seed = Math.floor(Math.random() * 999999) + 1; updateSeedDisplay(); initializeSystem(); }
+        function resetParameters() {
+            params = { ...defaultParams };
+            for (const [id] of SPECS) { document.getElementById(id).value = params[id]; document.getElementById(id + '-value').textContent = params[id]; }
+            updateSeedDisplay(); initializeSystem();
+        }
+        window.addEventListener('load', updateSeedDisplay);
+    </script>
+</body>
+</html>
