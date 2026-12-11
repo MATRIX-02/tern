@@ -106,22 +106,96 @@ pub fn switch(ui: &mut Ui, pal: &Palette, on: &mut bool) -> Response {
     resp.on_hover_cursor(CursorIcon::PointingHand)
 }
 
-/// A labelled switch row: title + helper text on the left, switch on the right.
+/// One line of a settings group: title and help on the left, the control on the right.
+/// Rows after the first are separated by a hairline. Use inside [`group`].
+pub fn row<R>(ui: &mut Ui, pal: &Palette, title: &str, help: &str, control: impl FnOnce(&mut Ui) -> R) -> R {
+    let first = ui.min_rect().height() < 1.0;
+    let h = ui.spacing().interact_size.y + if help.is_empty() { 12.0 } else { 22.0 };
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
+    if !first {
+        ui.painter().hline(rect.x_range(), rect.top(), Stroke::new(1.0, crate::theme::hairline(pal)));
+    }
+    let mut right = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center)));
+    let out = control(&mut right);
+    let text_w = (right.min_rect().left() - rect.left() - 16.0).max(40.0);
+    let line = |s: &str, size: f32, col: Color32| {
+        let mut job = egui::text::LayoutJob::simple_singleline(s.to_string(), FontId::proportional(size), col);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(text_w);
+        ui.painter().layout_job(job)
+    };
+    let t = line(title, 14.0, pal.text());
+    if help.is_empty() {
+        ui.painter().galley(egui::pos2(rect.left(), rect.center().y - t.size().y / 2.0), t, pal.text());
+    } else {
+        let s = line(help, 12.0, pal.sub());
+        let top = rect.center().y - (t.size().y + 2.0 + s.size().y) / 2.0;
+        let y = top + t.size().y + 2.0;
+        ui.painter().galley(egui::pos2(rect.left(), top), t, pal.text());
+        ui.painter().galley(egui::pos2(rect.left(), y), s, pal.sub());
+    }
+    out
+}
+
+/// A settings row with a switch. Clicking anywhere on the row flips it.
 pub fn switch_row(ui: &mut Ui, pal: &Palette, on: &mut bool, title: &str, help: &str) -> bool {
-    let mut changed = false;
+    let h = ui.spacing().interact_size.y + if help.is_empty() { 12.0 } else { 22.0 };
+    let hit = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), h));
+    let r = ui.interact(hit, ui.scope_id().with(("switch-row", title)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+    let mut changed = row(ui, pal, title, help, |ui| switch(ui, pal, on).changed());
+    if r.clicked() {
+        *on = !*on;
+        changed = true;
+    }
+    changed
+}
+
+/// A titled group of settings rows. The title sits outside the surface, so the surface holds only rows.
+pub fn group<R>(ui: &mut Ui, pal: &Palette, title: &str, help: &str, actions: impl FnOnce(&mut Ui), add: impl FnOnce(&mut Ui) -> R) -> R {
     ui.horizontal(|ui| {
+        ui.add_space(2.0);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
-            ui.label(RichText::new(title).color(pal.text()));
+            ui.label(RichText::new(title).text_style(TextStyle::Name("title".into())).color(pal.text()));
             if !help.is_empty() {
-                ui.label(RichText::new(help).small().color(pal.sub()));
+                ui.label(RichText::new(help).size(12.5).color(pal.sub()));
             }
         });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            changed = switch(ui, pal, on).changed();
-        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), actions);
     });
-    changed
+    ui.add_space(2.0);
+    let out = surface(ui, pal, egui::Margin::symmetric(16, 4), |ui| {
+        let gap = ui.spacing().item_spacing;
+        ui.spacing_mut().item_spacing.y = 0.0;
+        // Rows butt together; what they contain keeps its normal spacing.
+        ui.spacing_mut().item_spacing.x = gap.x;
+        add(ui)
+    });
+    ui.add_space(22.0);
+    out
+}
+
+/// A clickable line that opens or closes the detail under it.
+pub fn disclosure(ui: &mut Ui, pal: &Palette, open: &mut bool, title: &str) -> Response {
+    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), ui.spacing().interact_size.y), Sense::click());
+    let hover = ui.ctx().animate_bool_with_time(r.id, r.hovered(), 0.1);
+    let col = mix(pal.sub(), pal.text(), hover);
+    let icon = if *open { egui_phosphor::regular::CARET_DOWN } else { egui_phosphor::regular::CARET_RIGHT };
+    ui.painter().text(rect.left_center(), Align2::LEFT_CENTER, icon, FontId::proportional(13.0), col);
+    ui.painter().text(rect.left_center() + vec2(20.0, 0.0), Align2::LEFT_CENTER, title, FontId::proportional(14.0), col);
+    if r.clicked() {
+        *open = !*open;
+    }
+    r.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// egui sizes a slider's handle from the row height, which is far too big at 36 px.
+pub fn slider(ui: &mut Ui, s: egui::Slider<'_>) -> Response {
+    ui.scope(|ui| {
+        ui.spacing_mut().interact_size.y = 22.0;
+        ui.spacing_mut().slider_width = 160.0;
+        ui.add(s)
+    })
+    .inner
 }
 
 pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, pal: &Palette, value: &mut T, options: &[(T, &str)]) -> bool {
@@ -136,12 +210,12 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, pal: &Palette, value: &mut T,
     let (outer, _) = ui.allocate_exact_size(vec2(total, h), Sense::hover());
     let rad = radius(ui);
     let inner_rad = CornerRadius::same(rad.nw.saturating_sub(3));
-    ui.painter().rect_filled(outer, rad, pal.mantle());
+    ui.painter().rect_filled(outer, rad, pal.crust());
     let mut x = outer.left() + 3.0;
     let sel_idx = options.iter().position(|(v, _)| v == value).unwrap_or(0);
     // Animated selection pill.
     let target_x: f32 = outer.left() + 3.0 + widths[..sel_idx].iter().sum::<f32>();
-    let id = ui.id().with(("seg", options.len(), total as i32));
+    let id = ui.scope_id().with(("seg", options.len(), total as i32));
     let ax = ui.ctx().animate_value_with_time(id, target_x, 0.16);
     let pill = Rect::from_min_size(egui::pos2(ax, outer.top() + 3.0), vec2(widths[sel_idx], h - 6.0));
     ui.painter().rect_filled(pill, inner_rad, pal.surface1());
@@ -187,13 +261,14 @@ pub fn label_caps(ui: &mut Ui, pal: &Palette, text: &str) {
 
 pub fn page_header(ui: &mut Ui, pal: &Palette, title: &str, sub: &str, actions: impl FnOnce(&mut Ui)) {
     ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        ui.vertical(|ui| {
+    // Actions take their room first; the title and its line get what is left.
+    ui.allocate_ui_with_layout(vec2(ui.available_width(), 52.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        actions(ui);
+        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
             ui.heading(RichText::new(title).color(pal.text()));
-            ui.label(RichText::new(sub).color(pal.sub()));
+            ui.add(egui::Label::new(RichText::new(sub).color(pal.sub())).truncate());
         });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), actions);
     });
     ui.add_space(14.0);
 }
@@ -206,12 +281,15 @@ pub fn divider(ui: &mut Ui, pal: &Palette) {
 
 /// A grouped surface: mantle fill, radius = control radius + padding (concentric).
 pub fn panel<R>(ui: &mut Ui, pal: &Palette, add: impl FnOnce(&mut Ui) -> R) -> R {
-    let pad: i8 = 14;
-    let r = radius(ui).nw.saturating_add(pad as u8 / 2);
+    surface(ui, pal, egui::Margin::same(14), add)
+}
+
+fn surface<R>(ui: &mut Ui, pal: &Palette, margin: egui::Margin, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let r = radius(ui).nw.saturating_add(7);
     egui::Frame::new()
         .fill(pal.mantle())
         .corner_radius(CornerRadius::same(r))
-        .inner_margin(egui::Margin::same(pad))
+        .inner_margin(margin)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             add(ui)
@@ -220,7 +298,7 @@ pub fn panel<R>(ui: &mut Ui, pal: &Palette, add: impl FnOnce(&mut Ui) -> R) -> R
 }
 
 pub fn text_field(ui: &mut Ui, text: &mut String, hint: &str, width: f32, mono: bool) -> Response {
-    let mut te = egui::TextEdit::singleline(text).hint_text(hint).desired_width(width).margin(vec2(8.0, 6.0));
+    let mut te = egui::TextEdit::singleline(text).hint_text(hint).desired_width(width).margin(vec2(10.0, 6.0)).align(Align2::LEFT_CENTER);
     if mono {
         te = te.font(TextStyle::Monospace);
     }

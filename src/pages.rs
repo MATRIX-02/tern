@@ -1,15 +1,15 @@
+mod customize;
 mod envs;
 mod prompt_parts;
+pub use customize::{appearance, prompt, shell};
 pub use envs::envs;
 use envs::{held_panel, live_label};
-use prompt_parts::prompt_modules;
-use crate::app::{App, Page, PromptTab, ToastKind, layout_ansi};
-use crate::config::{Alias, Command, Density, Project, Session, Tab};
+use crate::app::{App, ToastKind};
+use crate::config::{Project, Session, Tab};
 use crate::kit::{self, Kind};
 use crate::live::{self, Listener, TabState};
 use crate::prompt::{Scalar, Token};
-use crate::theme::{self, Flavour, Palette, color_to_hex, hex_to_color, mix};
-use crate::generate;
+use crate::theme::{self, Palette, color_to_hex, hex_to_color, mix};
 use eframe::egui::{self, Align, Color32, CornerRadius, Layout, RichText, Sense, TextStyle, Ui, vec2};
 use egui_phosphor::regular as ic;
 
@@ -276,7 +276,7 @@ fn empty_state(ui: &mut Ui, pal: &Palette, icon: &str, title: &str, body: &str) 
 pub fn projects(app: &mut App, ui: &mut Ui) {
     let pal = app.pal.clone();
     let mut add_path: Option<String> = None;
-    kit::page_header(ui, &pal, "Projects", "Folders you jump to with g <key>. Click a row to preview your prompt there.", |ui| {
+    kit::page_header(ui, &pal, "Projects", "Folders you jump to with g <key>. Click one to change it.", |ui| {
         if kit::button(ui, &pal, Kind::Secondary, Some(ic::FOLDER_PLUS), "Add project").clicked() {
             if let Some(dir) = rfd::FileDialog::new().set_title("Choose a project folder").pick_folder() {
                 add_path = Some(dir.display().to_string());
@@ -327,7 +327,6 @@ pub fn projects(app: &mut App, ui: &mut Ui) {
             }
             let p = app.cfg.projects[i].clone();
             let info = infos.get(&p.path).cloned().unwrap_or_default();
-            let selected = app.preview_project == p.key;
             let tint = pal.get(&p.color);
             let tint = if tint == Color32::MAGENTA { pal.accent } else { tint };
             let row_top = ui.cursor().min;
@@ -337,16 +336,24 @@ pub fn projects(app: &mut App, ui: &mut Ui) {
             if prev_h > 0.0 {
                 let rr = egui::Rect::from_min_size(row_top, vec2(ui.max_rect().right() - row_top.x, prev_h));
                 if ui.interact(rr, row_id, Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    app.preview_project = p.key.clone();
+                    app.editing_project = if app.editing_project == Some(i) { None } else { Some(i) };
                 }
             }
 
             let r = ui.horizontal(|ui| {
                 kit::dot(ui, tint, "");
-                kit::cell(ui, 130.0, mono(&p.key).color(if selected { pal.accent } else { pal.text() }));
+                kit::cell(ui, 130.0, mono(&p.key).color(pal.text()));
+                // The branch and stack labels show only where they leave the name enough room.
+                let label_w = |s: &str| ui.painter().layout_no_wrap(s.to_string(), egui::FontId::proportional(12.0), pal.text()).size().x + 14.0 + ui.spacing().item_spacing.x;
+                let mut room = ui.available_width() - 4.0 * (ui.spacing().interact_size.y.max(32.0) + ui.spacing().item_spacing.x) - 24.0;
+                let branch = info.branch.as_ref().filter(|b| room - label_w(&format!("{} {b}", ic::GIT_BRANCH)) > 130.0);
+                room -= branch.map_or(0.0, |b| label_w(&format!("{} {b}", ic::GIT_BRANCH)));
+                let stack_w: f32 = info.stack.iter().map(|s| label_w(s)).sum();
+                let show_stack = room - stack_w > 200.0;
+                room -= if show_stack { stack_w } else { 0.0 };
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 1.0;
-                    ui.set_max_width((ui.available_width() - 360.0).max(160.0));
+                    ui.set_max_width(room.max(120.0));
                     ui.add(egui::Label::new(RichText::new(&p.title).color(pal.text())).truncate());
                     let path_col = if info.exists || infos.is_empty() { pal.faint() } else { pal.err() };
                     ui.add(egui::Label::new(mono(&p.path).size(11.5).color(path_col)).truncate())
@@ -366,10 +373,10 @@ pub fn projects(app: &mut App, ui: &mut Ui) {
                         action = Some((0, p.key.clone()));
                     }
                     ui.add_space(8.0);
-                    for s in info.stack.iter().rev() {
+                    for s in info.stack.iter().rev().filter(|_| show_stack) {
                         kit::chip(ui, &pal, None, s, pal.get("sapphire"));
                     }
-                    if let Some(b) = &info.branch {
+                    if let Some(b) = branch {
                         kit::chip(ui, &pal, Some(ic::GIT_BRANCH), b, pal.ok());
                     }
                 });
@@ -588,618 +595,6 @@ pub fn ports(app: &mut App, ui: &mut Ui) {
                     }
                 });
             });
-        }
-    });
-}
-
-// ── Prompt ───────────────────────────────────────────────────────────────────
-
-pub fn prompt(app: &mut App, ui: &mut Ui) {
-    let pal = app.pal.clone();
-    kit::page_header(ui, &pal, "Prompt", "Your Starship prompt. The preview runs the real starship binary in the chosen folder.", |ui| {
-        let mut ok = app.preview_ok;
-        if kit::segmented(ui, &pal, &mut ok, &[(true, "Last command ok"), (false, "Failed")]) {
-            app.preview_ok = ok;
-        }
-        let keys: Vec<(String, String)> = app.cfg.projects.iter().map(|p| (p.key.clone(), p.title.clone())).collect();
-        egui::ComboBox::from_id_salt("preview-in")
-            .width(190.0)
-            .selected_text(format!("{}  {}", ic::FOLDER_SIMPLE, app.cfg.project(&app.preview_project).map(|p| p.title.as_str()).unwrap_or("Home")))
-            .show_ui(ui, |ui| {
-                for (k, t) in keys {
-                    ui.selectable_value(&mut app.preview_project, k, t);
-                }
-            });
-    });
-
-    if !app.profile_connected() {
-        notice(ui, &pal, ic::LINK, "Edits here are saved to Tern's starship.toml. Your terminals use it after you connect your profile under Shell.", Some(("Go to Shell", Page::Shell)), app);
-        ui.add_space(10.0);
-    }
-    if let Some(e) = &app.prompt.parse_error {
-        notice(ui, &pal, ic::WARNING, &format!("Your starship.toml didn't parse, so the editor started empty: {e}"), None, app);
-        ui.add_space(10.0);
-    }
-
-    // Terminal-like preview surface
-    let term = app.term_palette();
-    let state = app.preview.state.lock().unwrap();
-    let (result, running) = (state.result.clone(), state.running);
-    drop(state);
-    egui::Frame::new()
-        .fill(term.crust())
-        .corner_radius(CornerRadius::same(kit::radius(ui).nw.saturating_add(8)))
-        .inner_margin(egui::Margin::symmetric(20, 18))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.set_min_height(64.0);
-            match result {
-                Some(Ok(spans)) => {
-                    let mut job = layout_ansi(&spans, &term, 15.0);
-                    job.wrap.max_width = ui.available_width();
-                    let cursor_col = term.text();
-                    let galley = ui.painter().layout_job(job);
-                    let (rect, _) = ui.allocate_exact_size(galley.size(), Sense::hover());
-                    let last = galley.rows.last().map(|r| r.rect().translate(rect.min.to_vec2()));
-                    ui.painter().galley(rect.min, galley, cursor_col);
-                    // Blinking block cursor after the prompt: the one authored motion on this page.
-                    let t = ui.input(|i| i.time);
-                    let on = !app.cfg.appearance.motion || (t * 1.6).fract() < 0.6;
-                    if let (true, Some(row)) = (on, last) {
-                        let c = egui::Rect::from_min_size(egui::pos2(row.right() + 3.0, row.top() + 1.0), vec2(9.0, row.height() - 2.0));
-                        ui.painter().rect_filled(c, CornerRadius::same(1), cursor_col.gamma_multiply(0.85));
-                    }
-                    if app.cfg.appearance.motion {
-                        ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
-                    }
-                }
-                Some(Err(e)) => {
-                    ui.label(RichText::new(format!("{}  {e}", ic::WARNING)).color(pal.err()));
-                }
-                None => {
-                    ui.label(RichText::new("Rendering your prompt…").color(pal.faint()));
-                }
-            }
-            if running {
-                ui.ctx().request_repaint_after(std::time::Duration::from_millis(60));
-            }
-        });
-    ui.add_space(16.0);
-
-    let mut tab = app.prompt_tab;
-    if kit::segmented(ui, &pal, &mut tab, &[(PromptTab::Modules, "Modules"), (PromptTab::Palette, "Palette"), (PromptTab::Toml, "starship.toml")]) {
-        if tab == PromptTab::Toml {
-            app.prompt_raw = app.prompt.text();
-        }
-        app.prompt_tab = tab;
-    }
-    ui.add_space(12.0);
-    match app.prompt_tab {
-        PromptTab::Modules => prompt_modules(app, ui),
-        PromptTab::Palette => prompt_palette(app, ui),
-        PromptTab::Toml => prompt_toml(app, ui),
-    }
-}
-
-fn notice(ui: &mut Ui, pal: &Palette, icon: &str, text: &str, action: Option<(&str, Page)>, app: &mut App) {
-    egui::Frame::new()
-        .fill(mix(pal.base(), pal.get("blue"), 0.10))
-        .corner_radius(CornerRadius::same(kit::radius(ui).nw.saturating_add(4)))
-        .inner_margin(egui::Margin::symmetric(14, 8))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(icon).color(pal.get("blue")));
-                ui.label(RichText::new(text).color(pal.text()));
-                if let Some((label, page)) = action {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if kit::button(ui, pal, Kind::Ghost, None, label).clicked() {
-                            app.page = page;
-                        }
-                    });
-                }
-            });
-        });
-}
-
-fn prompt_palette(app: &mut App, ui: &mut Ui) {
-    let pal = app.pal.clone();
-    kit::panel(ui, &pal, |ui| {
-        ui.horizontal(|ui| {
-            kit::label_caps(ui, &pal, "PALETTE");
-            ui.label(mono(app.prompt.palette_name().unwrap_or_else(|| "none".into())).color(pal.accent));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if kit::button(ui, &pal, Kind::Secondary, Some(ic::PALETTE), "Use Tern's theme colours").clicked() {
-                    for k in theme::KEYS {
-                        app.prompt.set_palette_color(k, &color_to_hex(pal.get(k)));
-                    }
-                    app.toast(ToastKind::Ok, "Copied the app theme into your prompt palette.");
-                }
-            });
-        });
-        ui.label(RichText::new("Starship styles can name these colours, e.g. style = \"bold mauve\".").small().color(pal.sub()));
-        ui.add_space(10.0);
-        let entries = app.prompt.palette();
-        if entries.is_empty() {
-            ui.label(RichText::new("No palette yet. Use Tern's theme colours to create one.").color(pal.sub()));
-        }
-        let mut set: Vec<(String, String)> = vec![];
-        let per_row = ((ui.available_width() + 18.0) / 114.0).floor().max(1.0) as usize;
-        for chunk in entries.chunks(per_row) {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing = vec2(18.0, 10.0);
-                for (k, v) in chunk {
-                    ui.vertical(|ui| {
-                        ui.set_width(96.0);
-                        let mut c = hex_to_color(v).unwrap_or(Color32::GRAY);
-                        if egui::color_picker::color_edit_button_srgba(ui, &mut c, egui::color_picker::Alpha::Opaque).changed() {
-                            set.push((k.clone(), color_to_hex(c)));
-                        }
-                        ui.label(RichText::new(k).small().color(pal.text()));
-                        ui.label(mono(v).size(11.0).color(pal.faint()));
-                    });
-                }
-            });
-            ui.add_space(6.0);
-        }
-        for (k, v) in set {
-            app.prompt.set_palette_color(&k, &v);
-        }
-    });
-}
-
-fn prompt_toml(app: &mut App, ui: &mut Ui) {
-    let pal = app.pal.clone();
-    kit::panel(ui, &pal, |ui| {
-        ui.horizontal(|ui| {
-            kit::label_caps(ui, &pal, "STARSHIP.TOML");
-            ui.label(mono(app.paths.starship.display().to_string()).size(11.5).color(pal.faint()));
-        });
-        ui.add_space(8.0);
-        let r = ui.add(
-            egui::TextEdit::multiline(&mut app.prompt_raw)
-                .code_editor()
-                .desired_rows(24)
-                .desired_width(f32::INFINITY)
-                .margin(vec2(10.0, 10.0)),
-        );
-        if r.changed() {
-            match app.prompt_raw.parse::<toml_edit::DocumentMut>() {
-                Ok(doc) => {
-                    app.prompt.doc = doc;
-                    app.prompt.parse_error = None;
-                    app.prompt_raw_error = None;
-                }
-                Err(e) => app.prompt_raw_error = Some(e.to_string()),
-            }
-        }
-        ui.add_space(6.0);
-        match &app.prompt_raw_error {
-            Some(e) => ui.label(RichText::new(format!("{}  Not applied: {}", ic::WARNING, e.lines().next().unwrap_or(""))).color(pal.err())),
-            None => ui.label(RichText::new(format!("{}  Valid TOML, applied as you type.", ic::CHECK)).small().color(pal.sub())),
-        };
-    });
-}
-
-// ── Shell ────────────────────────────────────────────────────────────────────
-
-pub fn shell(app: &mut App, ui: &mut Ui) {
-    let pal = app.pal.clone();
-    kit::page_header(ui, &pal, "Shell", "PowerShell behaviour. Tern writes it to profile.ps1 every time you change something.", |_| {});
-
-    // Profile connection
-    let connected = app.profile_connected();
-    kit::panel(ui, &pal, |ui| {
-        ui.horizontal(|ui| {
-            kit::dot(ui, if connected { pal.ok() } else { pal.warn() }, "");
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                ui.label(RichText::new(if connected { "Your profile loads Tern" } else { "Your profile doesn't load Tern yet" }).text_style(TextStyle::Name("title".into())).color(pal.text()));
-                ui.label(mono(app.paths.user_profile.display().to_string()).size(11.5).color(pal.faint()));
-            });
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if connected {
-                    if kit::button(ui, &pal, Kind::Ghost, Some(ic::FILE_CODE), "Open profile.ps1").clicked() {
-                        let _ = crate::launch::open_editor(&app.cfg, &app.paths.profile_out.display().to_string());
-                    }
-                } else if !app.confirm_profile && kit::button(ui, &pal, Kind::Primary, Some(ic::LINK), "Connect profile").clicked() {
-                    app.confirm_profile = true;
-                }
-            });
-        });
-        if app.confirm_profile && !connected {
-            ui.add_space(10.0);
-            ui.label(RichText::new(format!(
-                "Tern will copy your current profile to {} and replace it with a three-line hook that loads {}. Everything it did (projects, sessions, kill-port, act, predict, PSReadLine, Starship) now comes from Tern.",
-                app.paths.backups.display(),
-                app.paths.profile_out.display()
-            )).color(pal.text()));
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                if kit::button(ui, &pal, Kind::Primary, Some(ic::FLOPPY_DISK), "Back up and connect").clicked() {
-                    connect_profile(app);
-                }
-                if kit::button(ui, &pal, Kind::Ghost, None, "Not now").clicked() {
-                    app.confirm_profile = false;
-                }
-            });
-        }
-        if connected {
-            ui.add_space(6.0);
-            ui.label(RichText::new("Changes apply to new terminals. In an open one, run reload.").small().color(pal.sub()));
-        }
-    });
-    ui.add_space(12.0);
-
-    let sh = &mut app.cfg.shell;
-    ui.columns(2, |cols| {
-        let ui = &mut cols[0];
-        kit::panel(ui, &pal, |ui| {
-            kit::label_caps(ui, &pal, "COMMANDS");
-            ui.add_space(4.0);
-            kit::switch_row(ui, &pal, &mut sh.builtin_goto, "g · goto", "Jump to a project folder, with Tab completion");
-            kit::switch_row(ui, &pal, &mut sh.builtin_sessions, "ss · Start-Session", "Open a session's tabs in Windows Terminal");
-            kit::switch_row(ui, &pal, &mut sh.builtin_env, "swenv", "Switch a session or this folder's project to another env");
-            kit::switch_row(ui, &pal, &mut sh.builtin_kill_port, "kill-port", "Stop whatever is holding a port");
-            kit::switch_row(ui, &pal, &mut sh.builtin_act, "act", "Activate venv, .venv or env in this folder");
-            kit::switch_row(ui, &pal, &mut sh.builtin_predict, "predict", "Switch between list and inline suggestions");
-            kit::switch_row(ui, &pal, &mut sh.builtin_reload, "reload", "Re-run the profile in the current terminal");
-        });
-        ui.add_space(12.0);
-        kit::panel(ui, &pal, |ui| {
-            kit::label_caps(ui, &pal, "TERMINAL");
-            ui.add_space(6.0);
-            egui::Grid::new("term").num_columns(2).spacing(vec2(12.0, 8.0)).show(ui, |ui| {
-                ui.label(RichText::new("Window").color(pal.text()));
-                ui.horizontal(|ui| {
-                    let mut w = match app.cfg.terminal.window.as_str() {
-                        "0" => 0,
-                        "new" => 1,
-                        _ => 2,
-                    };
-                    if kit::segmented(ui, &pal, &mut w, &[(0, "Last used"), (1, "New"), (2, "Named")]) {
-                        app.cfg.terminal.window = match w {
-                            0 => "0".into(),
-                            1 => "new".into(),
-                            _ => "tern".into(),
-                        };
-                    }
-                    if w == 2 {
-                        kit::text_field(ui, &mut app.cfg.terminal.window, "tern", 90.0, true);
-                    }
-                });
-                ui.end_row();
-                ui.label(RichText::new("Shell").color(pal.text()));
-                kit::text_field(ui, &mut app.cfg.terminal.shell, "pwsh", 140.0, true);
-                ui.end_row();
-                ui.label(RichText::new("Editor").color(pal.text()));
-                kit::text_field(ui, &mut app.cfg.terminal.editor, "code", 140.0, true);
-                ui.end_row();
-            });
-        });
-
-        let ui = &mut cols[1];
-        kit::panel(ui, &pal, |ui| {
-            kit::label_caps(ui, &pal, "SUGGESTIONS · PSREADLINE");
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Style").color(pal.text()));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let mut v = sh.prediction_view == "list";
-                    if kit::segmented(ui, &pal, &mut v, &[(false, "Inline"), (true, "List")]) {
-                        sh.prediction_view = if v { "list".into() } else { "inline".into() };
-                    }
-                });
-            });
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Source").color(pal.text()));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let mut v = match sh.prediction_source.as_str() {
-                        "HistoryAndPlugin" => 1,
-                        "None" => 2,
-                        _ => 0,
-                    };
-                    if kit::segmented(ui, &pal, &mut v, &[(0, "History"), (1, "+ Plugins"), (2, "Off")]) {
-                        sh.prediction_source = ["History", "HistoryAndPlugin", "None"][v as usize].into();
-                    }
-                });
-            });
-            kit::switch_row(ui, &pal, &mut sh.history_no_duplicates, "Skip duplicate history", "");
-            kit::switch_row(ui, &pal, &mut sh.tab_menu_complete, "Tab opens a completion menu", "");
-            kit::switch_row(ui, &pal, &mut sh.arrow_history_search, "Up/Down search by prefix", "");
-            kit::switch_row(ui, &pal, &mut sh.f2_toggles_prediction, "F2 switches suggestion style", "");
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("History size").color(pal.text()));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.add(egui::DragValue::new(&mut sh.max_history).range(100..=100_000).speed(50));
-                });
-            });
-        });
-        ui.add_space(12.0);
-        kit::panel(ui, &pal, |ui| {
-            kit::label_caps(ui, &pal, "STARSHIP");
-            ui.add_space(4.0);
-            kit::switch_row(ui, &pal, &mut sh.starship, "Load the Starship prompt", "Uses the prompt you edit on the Prompt page");
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("STARSHIP_DISTRO").color(pal.text()));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    kit::text_field(ui, &mut sh.starship_distro, "optional", 140.0, true);
-                });
-            });
-        });
-    });
-    ui.add_space(12.0);
-
-    // Custom commands
-    kit::panel(ui, &pal, |ui| {
-        ui.horizontal(|ui| {
-            kit::label_caps(ui, &pal, "YOUR COMMANDS");
-            ui.label(RichText::new("· each becomes a PowerShell function").small().color(pal.faint()));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if kit::button(ui, &pal, Kind::Ghost, Some(ic::PLUS), "Command").clicked() {
-                    app.cfg.commands.push(Command { name: "new-command".into(), ..Default::default() });
-                }
-            });
-        });
-        ui.add_space(6.0);
-        let mut remove = None;
-        for (i, c) in app.cfg.commands.iter_mut().enumerate() {
-            if i > 0 {
-                kit::divider(ui, &pal);
-                ui.add_space(6.0);
-            }
-            ui.horizontal(|ui| {
-                kit::text_field(ui, &mut c.name, "name", 160.0, true);
-                kit::text_field(ui, &mut c.description, "What it does", ui.available_width() - 44.0, false);
-                if kit::icon_button(ui, &pal, ic::TRASH, "Remove command").clicked() {
-                    remove = Some(i);
-                }
-            });
-            ui.add(egui::TextEdit::multiline(&mut c.body).code_editor().desired_rows(3).desired_width(f32::INFINITY).margin(vec2(8.0, 6.0)));
-            ui.add_space(6.0);
-        }
-        if let Some(i) = remove {
-            app.cfg.commands.remove(i);
-        }
-        if app.cfg.commands.is_empty() {
-            ui.label(RichText::new("No custom commands. Add one to keep small helpers here instead of in your profile.").color(pal.sub()));
-        }
-    });
-    ui.add_space(12.0);
-
-    // Aliases + extra
-    ui.columns(2, |cols| {
-        let ui = &mut cols[0];
-        kit::panel(ui, &pal, |ui| {
-            ui.horizontal(|ui| {
-                kit::label_caps(ui, &pal, "ALIASES");
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if kit::button(ui, &pal, Kind::Ghost, Some(ic::PLUS), "Alias").clicked() {
-                        app.cfg.aliases.push(Alias::default());
-                    }
-                });
-            });
-            ui.add_space(6.0);
-            let mut remove = None;
-            for (i, a) in app.cfg.aliases.iter_mut().enumerate() {
-                ui.horizontal(|ui| {
-                    kit::text_field(ui, &mut a.name, "ll", 80.0, true);
-                    ui.label(RichText::new("→").color(pal.faint()));
-                    kit::text_field(ui, &mut a.target, "Get-ChildItem", ui.available_width() - 44.0, true);
-                    if kit::icon_button(ui, &pal, ic::X, "Remove alias").clicked() {
-                        remove = Some(i);
-                    }
-                });
-            }
-            if let Some(i) = remove {
-                app.cfg.aliases.remove(i);
-            }
-            if app.cfg.aliases.is_empty() {
-                ui.label(RichText::new("Short names for commands you type often.").color(pal.sub()));
-            }
-        });
-        let ui = &mut cols[1];
-        kit::panel(ui, &pal, |ui| {
-            kit::label_caps(ui, &pal, "EXTRA POWERSHELL");
-            ui.label(RichText::new("Appended as-is, before Starship starts.").small().color(pal.faint()));
-            ui.add_space(6.0);
-            ui.add(egui::TextEdit::multiline(&mut app.cfg.shell.extra).code_editor().desired_rows(5).desired_width(f32::INFINITY).margin(vec2(8.0, 6.0)));
-        });
-    });
-    ui.add_space(12.0);
-
-    kit::panel(ui, &pal, |ui| {
-        ui.horizontal(|ui| {
-            kit::label_caps(ui, &pal, "GENERATED PROFILE");
-            ui.label(mono(app.paths.profile_out.display().to_string()).size(11.5).color(pal.faint()));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let label = if app.show_generated { "Hide" } else { "Show" };
-                if kit::button(ui, &pal, Kind::Ghost, Some(ic::EYE), label).clicked() {
-                    app.show_generated = !app.show_generated;
-                }
-            });
-        });
-        if app.show_generated {
-            ui.add_space(8.0);
-            let mut text = generate::profile(&app.cfg, &app.paths);
-            ui.add(egui::TextEdit::multiline(&mut text).code_editor().interactive(false).desired_width(f32::INFINITY).margin(vec2(10.0, 10.0)));
-        }
-    });
-}
-
-fn connect_profile(app: &mut App) {
-    let res = (|| -> anyhow::Result<String> {
-        app.save_now();
-        std::fs::create_dir_all(&app.paths.backups)?;
-        let mut note = String::from("none (there was no profile)");
-        if app.paths.user_profile.exists() {
-            let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs();
-            let dest = app.paths.backups.join(format!("Microsoft.PowerShell_profile.{ts}.ps1"));
-            std::fs::copy(&app.paths.user_profile, &dest)?;
-            note = dest.display().to_string();
-        }
-        crate::config::write_atomic(&app.paths.user_profile, &generate::hook_block(&app.paths))?;
-        Ok(note)
-    })();
-    match res {
-        Ok(backup) => app.toast(ToastKind::Ok, format!("Connected. Old profile saved to {backup}. Open a new terminal or run reload.")),
-        Err(e) => app.toast(ToastKind::Err, format!("Couldn't connect the profile: {e:#}. Nothing was replaced.")),
-    }
-    app.confirm_profile = false;
-}
-
-// ── Appearance ───────────────────────────────────────────────────────────────
-
-pub fn appearance(app: &mut App, ui: &mut Ui) {
-    let pal = app.pal.clone();
-    kit::page_header(ui, &pal, "Appearance", "Make Tern yours. Changes apply instantly.", |ui| {
-        if kit::button(ui, &pal, Kind::Ghost, Some(ic::ARROW_CLOCKWISE), "Reset all").clicked() {
-            app.cfg.appearance = Default::default();
-        }
-    });
-    let a = &mut app.cfg.appearance;
-
-    kit::panel(ui, &pal, |ui| {
-        kit::label_caps(ui, &pal, "THEME");
-        ui.add_space(8.0);
-        // Flavour cards: each shows its own base, surface and accent.
-        ui.horizontal(|ui| {
-            for f in Flavour::ALL {
-                let d = Palette::defaults(f);
-                let (rect, resp) = ui.allocate_exact_size(vec2(150.0, 84.0), Sense::click());
-                let sel = a.flavour == f;
-                let t = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
-                let rad = CornerRadius::same(kit::radius(ui).nw.saturating_add(4));
-                ui.painter().rect_filled(rect, rad, d["base"]);
-                let inner = rect.shrink(12.0);
-                ui.painter().rect_filled(egui::Rect::from_min_size(inner.min, vec2(inner.width() * 0.62, 8.0)), CornerRadius::same(4), d["surface1"]);
-                ui.painter().rect_filled(egui::Rect::from_min_size(inner.min + vec2(0.0, 14.0), vec2(inner.width() * 0.4, 8.0)), CornerRadius::same(4), d["surface0"]);
-                for (j, k) in ["mauve", "blue", "teal", "peach"].iter().enumerate() {
-                    ui.painter().circle_filled(inner.left_bottom() + vec2(6.0 + j as f32 * 16.0, -6.0), 5.0, d[k]);
-                }
-                ui.painter().text(inner.right_bottom(), egui::Align2::RIGHT_BOTTOM, f.label(), egui::FontId::proportional(13.0), d["text"]);
-                let stroke = if sel { egui::Stroke::new(2.0, pal.accent) } else { egui::Stroke::new(1.0, mix(pal.surface0(), pal.surface1(), t)) };
-                ui.painter().rect_stroke(rect, rad, stroke, egui::StrokeKind::Outside);
-                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    a.flavour = f;
-                }
-                ui.add_space(4.0);
-            }
-        });
-        ui.add_space(14.0);
-        kit::label_caps(ui, &pal, "ACCENT");
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            for k in theme::ACCENTS {
-                if swatch(ui, &pal, pal.get(k), a.accent == k && !a.overrides.contains_key("accent"), k).clicked() {
-                    a.accent = k.to_string();
-                    a.overrides.remove("accent");
-                }
-            }
-            ui.add_space(10.0);
-            let mut c = pal.accent;
-            if egui::color_picker::color_edit_button_srgba(ui, &mut c, egui::color_picker::Alpha::Opaque).on_hover_text("Any colour").changed() {
-                a.overrides.insert("accent".into(), color_to_hex(c));
-            }
-        });
-    });
-    ui.add_space(12.0);
-
-    ui.columns(2, |cols| {
-        let ui = &mut cols[0];
-        kit::panel(ui, &pal, |ui| {
-            kit::label_caps(ui, &pal, "LAYOUT");
-            ui.add_space(6.0);
-            egui::Grid::new("layout").num_columns(2).spacing(vec2(16.0, 10.0)).show(ui, |ui| {
-                ui.label(RichText::new("Density").color(pal.text()));
-                kit::segmented(ui, &pal, &mut a.density, &[(Density::Compact, "Compact"), (Density::Comfortable, "Comfortable"), (Density::Spacious, "Spacious")]);
-                ui.end_row();
-                ui.label(RichText::new("Zoom").color(pal.text()));
-                ui.add(egui::Slider::new(&mut a.scale, 0.8..=1.6).step_by(0.05).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
-                ui.end_row();
-                ui.label(RichText::new("Corner radius").color(pal.text()));
-                ui.add(egui::Slider::new(&mut a.radius, 0..=14).suffix(" px"));
-                ui.end_row();
-                ui.label(RichText::new("Animations").color(pal.text()));
-                kit::switch(ui, &pal, &mut a.motion);
-                ui.end_row();
-                ui.label(RichText::new("Mica backdrop").color(pal.text()))
-                    .on_hover_text("Windows 11: let the desktop tint show through the sidebar and title bar");
-                kit::switch(ui, &pal, &mut a.translucent);
-                ui.end_row();
-                ui.label(RichText::new("Sidebar").color(pal.text())).on_hover_text("Ctrl B");
-                kit::switch(ui, &pal, &mut a.sidebar_open);
-                ui.end_row();
-                ui.label(RichText::new("Open on").color(pal.text()));
-                egui::ComboBox::from_id_salt("start").selected_text(Page::from_key(&a.start_page).label()).show_ui(ui, |ui| {
-                    for p in Page::ALL {
-                        ui.selectable_value(&mut a.start_page, p.key().to_string(), p.label());
-                    }
-                });
-                ui.end_row();
-            });
-        });
-        let ui = &mut cols[1];
-        kit::panel(ui, &pal, |ui| {
-            kit::label_caps(ui, &pal, "FONTS");
-            ui.add_space(6.0);
-            let fonts: Vec<String> = app.font_index.keys().cloned().collect();
-            egui::Grid::new("fonts").num_columns(2).spacing(vec2(16.0, 10.0)).show(ui, |ui| {
-                for (label, val) in [("Interface", &mut a.ui_font), ("Code", &mut a.mono_font), ("Prompt (Nerd Font)", &mut a.prompt_font)] {
-                    ui.label(RichText::new(label).color(pal.text()));
-                    font_picker(ui, label, val, &fonts);
-                    ui.end_row();
-                }
-            });
-            ui.add_space(4.0);
-            ui.label(RichText::new("Fonts installed for all users and for you are listed.").small().color(pal.faint()));
-        });
-    });
-    ui.add_space(12.0);
-
-    kit::panel(ui, &pal, |ui| {
-        ui.horizontal(|ui| {
-            kit::label_caps(ui, &pal, "COLOURS");
-            ui.label(RichText::new("· override any colour of the current flavour").small().color(pal.faint()));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.add_enabled_ui(a.overrides.keys().any(|k| k != "accent"), |ui| {
-                    if kit::button(ui, &pal, Kind::Ghost, None, "Clear overrides").clicked() {
-                        a.overrides.retain(|k, _| k == "accent");
-                    }
-                });
-            });
-        });
-        ui.add_space(8.0);
-        let per_row = ((ui.available_width() + 14.0) / 96.0).floor().max(1.0) as usize;
-        for chunk in theme::KEYS.chunks(per_row) {
-          ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing = vec2(14.0, 10.0);
-            for &k in chunk {
-                ui.vertical(|ui| {
-                    ui.set_width(82.0);
-                    let mut c = pal.get(k);
-                    ui.horizontal(|ui| {
-                        if egui::color_picker::color_edit_button_srgba(ui, &mut c, egui::color_picker::Alpha::Opaque).changed() {
-                            a.overrides.insert(k.to_string(), color_to_hex(c));
-                        }
-                        if a.overrides.contains_key(k) && kit::icon_button(ui, &pal, ic::ARROW_CLOCKWISE, "Reset to flavour default").clicked() {
-                            a.overrides.remove(k);
-                        }
-                    });
-                    let col = if a.overrides.contains_key(k) { pal.accent } else { pal.sub() };
-                    ui.label(RichText::new(k).small().color(col));
-                });
-            }
-          });
-          ui.add_space(6.0);
-        }
-    });
-}
-
-fn font_picker(ui: &mut Ui, id: &str, val: &mut String, fonts: &[String]) {
-    egui::ComboBox::from_id_salt(("font", id)).width(220.0).selected_text(val.as_str()).height(360.0).show_ui(ui, |ui| {
-        for f in fonts {
-            ui.selectable_value(val, f.clone(), f);
         }
     });
 }

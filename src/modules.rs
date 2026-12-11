@@ -55,8 +55,8 @@ const fn o(key: &'static str, label: &'static str, kind: Kind, help: &'static st
 
 /// Options most modules share.
 pub const COMMON: &[Opt] = &[
-    o("style", "Colour & weight", Kind::Style, "How this part looks"),
-    o("symbol", "Symbol", Kind::Symbol, "The icon or text shown before the value"),
+    o("style", "Colour", Kind::Style, ""),
+    o("symbol", "Symbol", Kind::Symbol, "Shown before the value"),
     o("format", "Layout", Kind::Format, "What this part prints. $variables are filled in by Starship"),
 ];
 
@@ -64,7 +64,7 @@ const LANG: &[Opt] = &[o("version_format", "Version format", Kind::Text, "e.g. v
 
 pub const MODULES: &[Info] = &[
     Info { name: "os", label: "Operating system", icon: ic::DESKTOP, cat: Cat::Essentials, about: "An icon for the OS you're on.", opts: &[] },
-    Info { name: "username", label: "Username", icon: ic::USER, cat: Cat::Essentials, about: "Who you're logged in as.", opts: &[o("show_always", "Always show", Kind::Bool, "Show even when it's your usual user")] },
+    Info { name: "username", label: "Username", icon: ic::USER, cat: Cat::Essentials, about: "Who you're logged in as.", opts: &[o("style_user", "Colour", Kind::Style, ""), o("show_always", "Always show", Kind::Bool, "Show even when it's your usual user")] },
     Info { name: "hostname", label: "Computer name", icon: ic::DESKTOP_TOWER, cat: Cat::Essentials, about: "The machine's name.", opts: &[o("ssh_only", "Only over SSH", Kind::Bool, "Hide it on your own machine")] },
     Info {
         name: "directory",
@@ -158,13 +158,78 @@ pub fn suggested(name: &str) -> Vec<&'static Opt> {
     if name == "line_break" || name == "fill" {
         return own.iter().collect();
     }
-    own.iter().chain(COMMON.iter()).collect()
+    let has_style = !matches!(name, "username" | "character" | "battery" | "git_metrics") && !name.contains('.');
+    let has_symbol = !matches!(
+        name,
+        "os" | "username" | "hostname" | "directory" | "character" | "cmd_duration" | "time" | "git_status" | "git_commit" | "git_state" | "git_metrics"
+            | "battery" | "localip" | "shell"
+    ) && !name.contains('.');
+    let mut v: Vec<&Opt> = own.iter().chain(COMMON.iter()).collect();
+    v.retain(|o| match o.key {
+        "style" => has_style,
+        "symbol" => has_symbol,
+        "format" => !name.contains('.'),
+        _ => true,
+    });
+    v
 }
 
-pub fn opt(name: &str, key: &str) -> Option<&'static Opt> {
-    suggested(name).into_iter().find(|o| o.key == key)
+/// Modules Starship ships switched off. Showing one needs `disabled = false`, not just no setting.
+pub fn off_by_default(name: &str) -> bool {
+    matches!(
+        name,
+        "azure" | "cpp" | "direnv" | "fennel" | "fossil_branch" | "fossil_metrics" | "git_metrics" | "hg_branch" | "hg_state" | "kubernetes" | "localip"
+            | "memory_usage" | "mise" | "nats" | "os" | "pijul_channel" | "shell" | "shlvl" | "status" | "sudo" | "time"
+    )
 }
 
+/// What Starship does when a yes/no option isn't set.
+pub fn bool_default(name: &str, key: &str) -> bool {
+    matches!((name, key), ("hostname" | "localip", "ssh_only") | ("directory", "truncate_to_repo"))
+}
+
+/// The style written straight into a layout, like `bold white` in `[$symbol](bold white)`.
+/// None when the layout uses the module's own style option (`$style`) or has no styled part.
+pub fn layout_style(layout: &str) -> Option<std::ops::Range<usize>> {
+    if layout.contains("$style") {
+        return None;
+    }
+    let start = layout.find("](")? + 2;
+    let end = start + layout[start..].find(')')?;
+    (!layout[start..end].contains('$')).then_some(start..end)
+}
+
+
+/// The style Starship uses when none is set, so the editor shows what is really on screen.
+/// From `starship print-config --default`.
+pub fn default_style(name: &str) -> &'static str {
+    match name {
+        "aws" | "git_state" | "shlvl" | "time" | "zig" => "bold yellow",
+        "bun" | "ruby" | "rust" | "status" => "bold red",
+        "c" => "149 bold",
+        "cmd_duration" | "localip" | "python" | "username" => "yellow bold",
+        "conda" | "deno" | "git_commit" => "green bold",
+        "container" => "red bold dimmed",
+        "dart" | "gcloud" | "jobs" | "kotlin" | "lua" | "sudo" => "bold blue",
+        "directory" | "kubernetes" => "cyan bold",
+        "docker_context" | "dotnet" => "blue bold",
+        "elixir" | "git_branch" => "bold purple",
+        "fill" => "bold black",
+        "git_status" => "red bold",
+        "golang" => "bold cyan",
+        "hostname" => "green dimmed bold",
+        "java" => "red dimmed",
+        "memory_usage" => "white bold dimmed",
+        "nodejs" => "bold green",
+        "os" => "bold white",
+        "package" => "208 bold",
+        "php" => "147 bold",
+        "shell" => "white bold",
+        "swift" => "bold 202",
+        "terraform" => "bold 105",
+        _ => "",
+    }
+}
 // ── Styles: "bold fg:#ff0000 bg:blue italic" ───────────────────────────────
 
 #[derive(Clone, Default, PartialEq)]
@@ -243,6 +308,13 @@ mod tests {
         assert!(s.bold);
         assert_eq!(s.fg.as_deref(), Some("#a6e3a1"));
         assert_eq!(join_style(&s), "bold #a6e3a1 bg:surface0");
+    }
+    #[test]
+    fn colour_set_inside_a_layout_is_found() {
+        let l = "via [x $version](green bold) ";
+        assert_eq!(&l[layout_style(l).unwrap()], "green bold");
+        assert_eq!(layout_style("[$user]($style) "), None);
+        assert_eq!(layout_style("plain"), None);
     }
     #[test]
     fn styled_text() {

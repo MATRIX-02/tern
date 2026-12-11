@@ -46,12 +46,12 @@ To undo, copy the backup back over `$PROFILE`.
 ## Pages
 
 - **Sessions:** launch a set of Windows Terminal tabs in one click. Each tab has a dot that is green only when its own server is running; if something else has the port, it says what. `ss <name>` does the same in a terminal.
-- **Projects:** `g <key>` targets, with git branch and stack. Open each one in a terminal tab, your editor or Explorer. Click a row to preview your prompt there.
+- **Projects:** `g <key>` targets, with git branch and stack. Open each one in a terminal tab, your editor or Explorer. Click one to change it.
 - **Envs:** named setups such as `local` and `staging`, with each project's variables for each one. See below.
 - **Ports:** listening dev servers with the session they belong to. Stop one, or free a port by number.
-- **Prompt:** reorder and toggle Starship modules, edit any module option, edit palette colours, or edit the raw TOML. The preview runs the real `starship` binary.
-- **Shell:** built-in commands (`g`, `ss`, `swenv`, `kill-port`, `act`, `predict`, `reload`), PSReadLine suggestions, terminal target, your own functions and aliases, and extra PowerShell.
-- **Appearance:** theme (neutral Graphite and Porcelain, or a Catppuccin flavour), optional Windows 11 Mica backdrop, collapsible sidebar (Ctrl B), accent (or any colour), per-colour overrides, density, zoom, corner radius, fonts and animations.
+- **Prompt:** drag the parts of your prompt into order, hide the ones you don't want, and click one to set its colour, symbol and options. The preview above runs the real `starship` binary. Colours and the raw TOML have their own views.
+- **Shell:** four short sections. Commands (`g`, `ss`, `swenv`, `kill-port`, `act`, `predict`, `reload`, plus your own functions and aliases), Suggestions, Terminal, and Advanced for extra PowerShell and the generated profile.
+- **Appearance:** theme (neutral Graphite and Porcelain, or a Catppuccin flavour), accent (or any colour), spacing, size, corner roundness, fonts, animations, optional Windows 11 Mica, and any single theme colour.
 
 ## Envs
 
@@ -79,8 +79,9 @@ In a terminal:
 
 | | |
 | --- | --- |
-| `Ctrl K` | Command palette: launch, open, free a port, navigate |
+| `Ctrl K` | Search: launch, open, switch env, free a port, go to a page |
 | `Ctrl 1`–`Ctrl 7` | Switch pages |
+| `Ctrl B` | Sidebar with names, or icons only |
 | `Ctrl S` | Save now (Tern also autosaves) |
 
 ## The logo

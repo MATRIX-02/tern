@@ -60,7 +60,7 @@ pub fn held_panel(app: &mut App, ui: &mut Ui) {
 
 pub fn envs(app: &mut App, ui: &mut Ui) {
     let pal = app.pal.clone();
-    kit::page_header(ui, &pal, "Envs", "Named setups for your projects' env files, encrypted on this PC. Switch a whole session from its card.", |ui| {
+    kit::page_header(ui, &pal, "Envs", "Env files by name, encrypted on this PC. Switch a session from its card.", |ui| {
         let add = kit::button(ui, &pal, Kind::Secondary, Some(ic::PLUS), "Add env");
         let r = kit::text_field(ui, &mut app.new_env, "e.g. staging", 150.0, true);
         if add.clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {

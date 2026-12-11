@@ -1,7 +1,7 @@
 //! The Modules tab of the Prompt page: the prompt as a list of named parts,
 //! each with plain-language settings.
 use super::*;
-use crate::modules::{self, Cat, Style, join_style, parse_style, split_styled};
+use crate::modules::{self, Cat, join_style, parse_style, split_styled};
 
 const TEXT_SEL: &str = "#text:";
 
@@ -51,384 +51,605 @@ fn colour_choices(app: &App) -> Vec<(String, Color32)> {
     keys.into_iter().filter_map(|k| resolve(app, &k).map(|c| (k, c))).collect()
 }
 
-/// Swatches plus weight toggles; returns the new style string when changed.
-fn style_editor(app: &App, ui: &mut Ui, pal: &Palette, id: &str, current: &str) -> Option<String> {
-    let mut st: Style = parse_style(current);
+/// Colour swatches and weight toggles for a style string. Returns the new style when it changes.
+fn style_controls(app: &App, ui: &mut Ui, pal: &Palette, current: &str) -> Option<String> {
+    let mut st = parse_style(current);
     let before = st.clone();
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(2.0, 4.0);
-        for (name, c) in colour_choices(app) {
-            if swatch(ui, pal, c, st.fg.as_deref() == Some(name.as_str()), &name).clicked() {
-                st.fg = Some(name);
-            }
-        }
         let (rect, r) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
         ui.painter().circle_stroke(rect.center(), 8.0, egui::Stroke::new(1.0, pal.faint()));
         ui.painter().line_segment([rect.center() + vec2(-5.0, 5.0), rect.center() + vec2(5.0, -5.0)], egui::Stroke::new(1.0, pal.faint()));
         if st.fg.is_none() {
             ui.painter().circle_stroke(rect.center(), 12.0, egui::Stroke::new(2.0, pal.text()));
         }
-        if r.on_hover_text("Default colour").clicked() {
+        if r.on_hover_text("Default colour").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             st.fg = None;
         }
+        let choices = colour_choices(app);
+        let named = st.fg.as_ref().is_some_and(|f| choices.iter().any(|(n, _)| n == f));
+        for (name, c) in choices {
+            if swatch(ui, pal, c, st.fg.as_deref() == Some(name.as_str()), &name).clicked() {
+                st.fg = Some(name);
+            }
+        }
+        // Any other colour, outlined when one is in use.
+        ui.add_space(6.0);
+        let mut c = st.fg.as_deref().and_then(|f| resolve(app, f)).unwrap_or(pal.surface1());
+        ui.scope(|ui| {
+            ui.spacing_mut().interact_size = vec2(34.0, 24.0);
+            let r = egui::color_picker::color_edit_button_srgba(ui, &mut c, egui::color_picker::Alpha::Opaque);
+            if st.fg.is_some() && !named {
+                ui.painter().rect_stroke(r.rect.expand(2.0), CornerRadius::same(7), egui::Stroke::new(2.0, pal.text()), egui::StrokeKind::Outside);
+            }
+            if r.on_hover_text("Any colour").changed() {
+                st.fg = Some(color_to_hex(c));
+            }
+        });
     });
-    ui.add_space(4.0);
+    ui.add_space(6.0);
     ui.horizontal(|ui| {
-        let mut toggle = |ui: &mut Ui, on: &mut bool, label: &str| {
-            let fill = if *on { mix(pal.surface0(), pal.accent, 0.25) } else { pal.surface0() };
-            let r = ui.add(egui::Button::new(RichText::new(label).color(if *on { pal.text() } else { pal.sub() })).fill(fill).min_size(vec2(64.0, 26.0)));
-            if r.clicked() {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        for (on, label) in [(&mut st.bold, "Bold"), (&mut st.italic, "Italic"), (&mut st.dimmed, "Dim"), (&mut st.underline, "Underline")] {
+            let fill = if *on { mix(pal.surface0(), pal.accent, 0.35) } else { pal.surface0() };
+            let r = ui.add(egui::Button::new(RichText::new(label).color(if *on { pal.text() } else { pal.sub() })).fill(fill).min_size(vec2(64.0, 30.0)));
+            if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 *on = !*on;
             }
-        };
-        toggle(ui, &mut st.bold, "Bold");
-        toggle(ui, &mut st.italic, "Italic");
-        toggle(ui, &mut st.dimmed, "Dim");
-        toggle(ui, &mut st.underline, "Underline");
+        }
     });
-    // The raw field edits the stored text directly so typing (spaces included) isn't reformatted.
-    let mut raw = current.to_string();
-    let raw_before = raw.clone();
-    ui.add_space(4.0);
-    ui.push_id(id, |ui| {
-        let r = kit::text_field(ui, &mut raw, "e.g. bold green, or #ff9e64", 260.0, true);
-        r.on_hover_text("The same style as Starship text. Colours can be palette names or #hex.");
-    });
-    if raw != raw_before {
-        return Some(raw);
-    }
     (st != before).then(|| join_style(&st))
 }
 
+/// A setting that needs more room than a row: hairline, title, then the controls underneath.
+fn block<R>(ui: &mut Ui, pal: &Palette, title: &str, reset: Option<&mut bool>, add: impl FnOnce(&mut Ui) -> R) -> R {
+    hairline(ui, pal);
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.set_min_height(ui.spacing().interact_size.y);
+        ui.label(RichText::new(title).color(pal.text()));
+        if let Some(reset) = reset {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                *reset = kit::icon_button(ui, pal, ic::ARROW_COUNTER_CLOCKWISE, "Back to Starship's default").clicked();
+            });
+        }
+    });
+    let out = add(ui);
+    ui.add_space(14.0);
+    out
+}
+
+fn hairline(ui: &mut Ui, pal: &Palette) {
+    let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().hline(line.x_range(), line.top(), egui::Stroke::new(1.0, theme::hairline(pal)));
+}
+
+/// What a literal token shows, its style, and whether the style is written without brackets
+/// (`╭─(bold green)`), which Starship treats as hidden text.
+fn text_parts(t: &str) -> (String, String, bool) {
+    if let Some((text, style)) = split_styled(t) {
+        return (text, style, false);
+    }
+    let tt = t.trim_end();
+    match tt.rfind('(') {
+        Some(open) if open > 0 && tt.ends_with(')') => (t[..open].to_string(), tt[open + 1..tt.len() - 1].to_string(), true),
+        _ => (t.to_string(), String::new(), false),
+    }
+}
+
+/// The style a part is really drawn with: its own option, or the one written into its layout.
+fn shown_style(app: &App, module: &str) -> String {
+    let get = |k: &str| app.prompt.table(module).and_then(|t| t.get(k)).and_then(|v| v.as_str()).map(String::from);
+    if let Some(l) = get("format") {
+        if let Some(r) = modules::layout_style(&l) {
+            return l[r].to_string();
+        }
+    }
+    get(if module == "username" { "style_user" } else { "style" }).unwrap_or_else(|| modules::default_style(module).into())
+}
+
+fn key_of(i: usize, t: &Token) -> String {
+    match t {
+        Token::Module(m) => m.clone(),
+        Token::Text(_) => format!("{TEXT_SEL}{i}"),
+    }
+}
+
+/// Where the selected part is in the prompt.
+fn selected_index(app: &App, tokens: &[Token]) -> Option<usize> {
+    let sel = app.sel_module.as_deref()?;
+    let top = sel.split('.').next().unwrap_or(sel);
+    tokens.iter().enumerate().position(|(i, t)| {
+        let k = key_of(i, t);
+        k == sel || k == top
+    })
+}
+
+fn move_token(app: &mut App, tokens: &mut Vec<Token>, from: usize, to: usize) {
+    let t = tokens.remove(from);
+    app.sel_module = Some(key_of(to, &t));
+    tokens.insert(to, t);
+}
+
+/// The editor: parts in prompt order on the left, the selected part's settings on the right.
+/// Both columns fill the height and scroll on their own, so the preview never leaves the screen.
 pub(super) fn prompt_modules(app: &mut App, ui: &mut Ui) {
     let pal = app.pal.clone();
     let mut tokens = app.prompt.tokens();
-    let mut changed = false;
-    let mut toggles: Vec<(String, bool)> = vec![];
+    let before = tokens.clone();
+    if selected_index(app, &tokens).is_none() {
+        app.sel_module = tokens.iter().enumerate().find(|(_, t)| matches!(t, Token::Module(m) if m != "line_break")).map(|(i, t)| key_of(i, t));
+    }
 
-    ui.columns(2, |cols| {
-        // ── Left: the parts, in order ──
-        let ui = &mut cols[0];
-        kit::panel(ui, &pal, |ui| {
-            kit::label_caps(ui, &pal, "YOUR PROMPT, LEFT TO RIGHT");
-            ui.label(RichText::new("Click a part to change it. Switching one off hides it and keeps its settings.").small().color(pal.sub()));
-            ui.add_space(8.0);
-            let n = tokens.len();
-            let mut swap = None;
-            let mut remove = None;
-            for i in 0..n {
-                let key = match &tokens[i] {
-                    Token::Module(m) => m.clone(),
-                    Token::Text(_) => format!("{TEXT_SEL}{i}"),
-                };
-                let sel = app.sel_module.as_deref() == Some(key.as_str());
-                let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::click());
-                let hover = ui.ctx().animate_bool_with_time(r.id, r.hovered(), 0.1);
-                if sel {
-                    ui.painter().rect(rect, CornerRadius::same(10), mix(pal.surface0(), pal.accent, 0.10), egui::Stroke::new(1.0, pal.accent.gamma_multiply(0.5)), egui::StrokeKind::Inside);
-                } else if hover > 0.0 {
-                    ui.painter().rect_filled(rect, CornerRadius::same(10), pal.surface0().gamma_multiply(0.6 * hover));
-                }
-                let mut ch = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(12.0, 4.0))).layout(Layout::left_to_right(Align::Center)));
-                let ui2 = &mut ch;
-                match &tokens[i] {
-                    Token::Module(name) if name == "line_break" => {
-                        ui2.label(RichText::new(modules::icon(name)).size(17.0).color(pal.faint()));
-                        ui2.add_space(8.0);
-                        ui2.label(RichText::new("New line").color(pal.sub()));
-                        let (l, _) = ui2.allocate_exact_size(vec2((ui2.available_width() - 110.0).max(0.0), 1.0), Sense::hover());
-                        ui2.painter().hline(l.x_range(), l.center().y, egui::Stroke::new(1.0, theme::hairline(&pal)));
-                    }
-                    Token::Module(name) => {
-                        let on = app.prompt.enabled(name);
-                        let style = app.prompt.table(name).and_then(|t| t.get("style")).and_then(|v| v.as_str()).unwrap_or("").to_string();
-                        let tint = style_color(app, &style).unwrap_or(pal.sub());
-                        ui2.label(RichText::new(modules::icon(name)).size(18.0).color(if on { tint } else { pal.faint() }));
-                        ui2.add_space(8.0);
-                        ui2.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 0.0;
-                            ui.add_space(3.0);
-                            ui.label(RichText::new(modules::label(name)).family(egui::FontFamily::Name("semibold".into())).color(if on { pal.text() } else { pal.faint() }));
-                            let about = modules::info(name).map(|i| i.about.to_string()).unwrap_or_else(|| format!("Starship module “{name}”"));
-                            ui.add(egui::Label::new(RichText::new(about).size(11.5).color(pal.faint())).truncate());
-                        });
-                        ui2.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let mut v = on;
-                            if kit::switch(ui, &pal, &mut v).on_hover_text(if on { "Shown. Click to hide" } else { "Hidden. Click to show" }).changed() {
-                                toggles.push((name.clone(), v));
-                            }
-                        });
-                    }
-                    Token::Text(t) => {
-                        let (text, style) = split_styled(t).unwrap_or((t.clone(), String::new()));
-                        ui2.label(RichText::new(ic::TEXT_T).size(18.0).color(pal.faint()));
-                        ui2.add_space(8.0);
-                        ui2.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 0.0;
-                            ui.add_space(3.0);
-                            let shown = if text.trim().is_empty() { "(space)".to_string() } else { text.clone() };
-                            let c = style_color(app, &style).unwrap_or(pal.text());
-                            ui.label(RichText::new(shown).font(egui::FontId::new(15.0, egui::FontFamily::Name("nerd".into()))).color(c));
-                            ui.label(RichText::new("Text or symbol").size(11.5).color(pal.faint()));
-                        });
-                    }
-                }
-                // Reorder and remove, revealed on hover or selection.
-                if hover > 0.05 || sel {
-                    let mut tools = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(70.0, 8.0))).layout(Layout::right_to_left(Align::Center)));
-                    tools.set_opacity(if sel { 1.0 } else { hover });
-                    if kit::icon_button(&mut tools, &pal, ic::TRASH, "Remove from the prompt").clicked() {
-                        remove = Some(i);
-                    }
-                    tools.add_enabled_ui(i + 1 < n, |ui| {
-                        if kit::icon_button(ui, &pal, ic::ARROW_DOWN, "Move right / down").clicked() {
-                            swap = Some((i, i + 1));
-                        }
-                    });
-                    tools.add_enabled_ui(i > 0, |ui| {
-                        if kit::icon_button(ui, &pal, ic::ARROW_UP, "Move left / up").clicked() {
-                            swap = Some((i, i - 1));
-                        }
-                    });
-                }
-                if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    app.sel_module = Some(key);
-                }
-                ui.add_space(2.0);
-            }
-            if let Some((a, b)) = swap {
-                tokens.swap(a, b);
-                changed = true;
-                app.sel_module = None;
-            }
-            if let Some(i) = remove {
-                tokens.remove(i);
-                changed = true;
-                app.sel_module = None;
-            }
+    let mut full = ui.available_rect_before_wrap();
+    // On a tall window, stop where the content does instead of drawing two empty columns.
+    full.max.y = full.max.y.min(full.top() + (ROW * tokens.len() as f32 + 12.0).max(640.0));
+    ui.allocate_rect(full, Sense::hover());
+    let list_w = (full.width() * 0.38).clamp(270.0, 400.0);
+    let (left, right) = full.split_left_right_at_x(full.left() + list_w);
+    let right = egui::Rect::from_min_max(right.min + vec2(12.0, 0.0), right.max);
+    let rad = CornerRadius::same(kit::radius(ui).nw.saturating_add(7));
+    for r in [left, right] {
+        ui.painter().rect_filled(r, rad, pal.mantle());
+    }
 
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                if kit::button(ui, &pal, if app.module_picker { Kind::Secondary } else { Kind::Primary }, Some(ic::PLUS), "Add a part").clicked() {
-                    app.module_picker = !app.module_picker;
-                    app.new_module.clear();
-                }
-                if kit::button(ui, &pal, Kind::Ghost, Some(ic::TEXT_T), "Text or symbol").clicked() {
-                    tokens.push(Token::Text(" ".into()));
-                    app.sel_module = Some(format!("{TEXT_SEL}{}", tokens.len() - 1));
-                    changed = true;
-                }
-                if kit::button(ui, &pal, Kind::Ghost, Some(ic::ARROW_ELBOW_DOWN_LEFT), "New line").clicked() {
-                    tokens.push(Token::Module("line_break".into()));
-                    changed = true;
-                }
-            });
+    let mut lui = ui.new_child(egui::UiBuilder::new().max_rect(left.shrink(6.0)));
+    parts_list(app, &mut lui, &pal, &mut tokens);
+
+    let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(right.shrink2(vec2(0.0, 6.0))));
+    let salt = app.sel_module.clone().unwrap_or_default();
+    egui::ScrollArea::vertical().id_salt(("inspector", salt, app.module_picker)).auto_shrink([false, false]).show(&mut rui, |ui| {
+        egui::Frame::new().inner_margin(egui::Margin::symmetric(18, 10)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
             if app.module_picker {
-                ui.add_space(10.0);
-                if let Some(name) = module_picker(app, ui, &pal, &tokens) {
-                    let at = tokens.iter().position(|t| matches!(t, Token::Module(m) if m == "line_break")).unwrap_or(tokens.len());
-                    tokens.insert(at, Token::Module(name.clone()));
-                    app.sel_module = Some(name);
-                    app.module_picker = false;
-                    changed = true;
-                }
+                picker(app, ui, &pal, &mut tokens);
+            } else {
+                inspector(app, ui, &pal, &mut tokens);
             }
-        });
-
-        // ── Right: settings for the selected part ──
-        let ui = &mut cols[1];
-        kit::panel(ui, &pal, |ui| match app.sel_module.clone() {
-            None => {
-                kit::label_caps(ui, &pal, "SETTINGS");
-                ui.add_space(6.0);
-                ui.label(RichText::new("Pick a part on the left to change its colour, symbol and what it shows.").color(pal.sub()));
-            }
-            Some(k) if k.starts_with(TEXT_SEL) => {
-                let i: usize = k[TEXT_SEL.len()..].parse().unwrap_or(usize::MAX);
-                if let Some(Token::Text(t)) = tokens.get(i).cloned() {
-                    if let Some(new) = text_settings(app, ui, &pal, &t) {
-                        tokens[i] = Token::Text(new);
-                        changed = true;
-                    }
-                } else {
-                    app.sel_module = None;
-                }
-            }
-            Some(m) => module_settings(app, ui, &pal, &m),
         });
     });
 
-    for (m, on) in toggles {
-        app.prompt.set_enabled(&m, on);
-    }
-    if changed {
+    if tokens != before {
         app.prompt.set_tokens(&tokens);
     }
 }
 
-fn module_picker(app: &mut App, ui: &mut Ui, pal: &Palette, tokens: &[Token]) -> Option<String> {
-    let present: Vec<&str> = tokens.iter().filter_map(|t| if let Token::Module(m) = t { Some(m.as_str()) } else { None }).collect();
-    let mut pick = None;
-    egui::Frame::new().fill(pal.base()).corner_radius(CornerRadius::same(10)).inner_margin(egui::Margin::same(12)).stroke(egui::Stroke::new(1.0, theme::hairline(pal))).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(ic::MAGNIFYING_GLASS).color(pal.sub()));
-            kit::text_field(ui, &mut app.new_module, "Search, e.g. git, python, battery", ui.available_width(), false).request_focus();
-        });
-        let q = app.new_module.to_lowercase();
-        for cat in Cat::ALL {
-            let items: Vec<&modules::Info> = modules::MODULES
-                .iter()
-                .filter(|m| m.cat == cat && m.name != "line_break" && !present.contains(&m.name))
-                .filter(|m| q.is_empty() || m.label.to_lowercase().contains(&q) || m.name.contains(&q) || m.about.to_lowercase().contains(&q))
-                .collect();
-            if items.is_empty() {
-                continue;
-            }
-            ui.add_space(8.0);
-            ui.label(RichText::new(cat.label()).small().color(pal.faint()));
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                for m in items {
-                    let r = ui.add(egui::Button::new(RichText::new(format!("{}  {}", m.icon, m.label)).color(pal.text())).fill(pal.surface0()).min_size(vec2(0.0, 30.0)));
-                    if r.on_hover_text(m.about).clicked() {
-                        pick = Some(m.name.to_string());
-                    }
-                }
-            });
+// ── The list ──────────────────────────────────────────────────────────────────
+
+const ROW: f32 = 38.0;
+
+fn parts_list(app: &mut App, ui: &mut Ui, pal: &Palette, tokens: &mut Vec<Token>) {
+    egui::ScrollArea::vertical().id_salt("parts").auto_shrink([false, false]).show(ui, |ui| {
+        let n = tokens.len();
+        if n == 0 {
+            ui.add_space(12.0);
+            ui.label(RichText::new("  Your prompt is empty. Use Add a part to start it.").color(pal.sub()));
+            return;
         }
-        // Any other Starship module by its exact name.
-        let raw = app.new_module.trim().to_string();
-        if !raw.is_empty() && modules::info(&raw).is_none() && raw.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-            ui.add_space(8.0);
-            if kit::button(ui, pal, Kind::Ghost, Some(ic::PUZZLE_PIECE), &format!("Add Starship module “{raw}”")).clicked() {
-                pick = Some(raw);
+        let (list, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW * n as f32), Sense::hover());
+        let motion = if app.cfg.appearance.motion { 0.16 } else { 0.0 };
+
+        // The row being dragged and where in the row it was grabbed, so it stays under the pointer.
+        let drag_id = ui.scope_id().with("part-drag");
+        let mut drag: Option<(usize, f32)> = ui.data(|d| d.get_temp::<Option<(usize, f32)>>(drag_id)).flatten().filter(|(i, _)| *i < n);
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            drag = None;
+        }
+        let pointer = ui.ctx().pointer_latest_pos();
+        let last = ROW * (n - 1) as f32;
+        let floating = drag.zip(pointer).map(|((i, grab), p)| (i, (p.y - grab - list.top()).clamp(-10.0, last + 10.0)));
+        let target = floating.map(|(_, y)| ((y / ROW).round().max(0.0) as usize).min(n - 1));
+        if let (Some(_), Some(p)) = (drag, pointer) {
+            let clip = ui.clip_rect();
+            let d = if p.y < clip.top() + 24.0 { 8.0 } else if p.y > clip.bottom() - 24.0 { -8.0 } else { 0.0 };
+            if d != 0.0 {
+                ui.scroll_with_delta(vec2(0.0, d));
+                ui.ctx().request_repaint();
+            }
+        }
+
+        // Paint the dragged row last so it floats above the others.
+        let mut order: Vec<usize> = (0..n).collect();
+        if let Some((d, _)) = floating {
+            order.retain(|i| *i != d);
+            order.push(d);
+        }
+        let mut drop = None;
+        for i in order {
+            let key = key_of(i, &tokens[i]);
+            // The same part keeps the same id when it moves, so it glides from where it was.
+            let same = tokens[..i].iter().filter(|t| **t == tokens[i]).count();
+            let id = ui.scope_id().with(("part", crate::prompt::join_format(&tokens[i..=i]), same));
+            let is_dragged = floating.is_some_and(|(d, _)| d == i);
+            let y = match (floating, target) {
+                (Some((d, y)), _) if d == i => ui.ctx().animate_value_with_time(id.with("y"), y, 0.0),
+                (Some((d, _)), Some(t)) => {
+                    let slot = if d < i && i <= t { i - 1 } else if t <= i && i < d { i + 1 } else { i };
+                    ui.ctx().animate_value_with_time(id.with("y"), slot as f32 * ROW, motion)
+                }
+                _ => ui.ctx().animate_value_with_time(id.with("y"), i as f32 * ROW, motion),
+            };
+            let rect = egui::Rect::from_min_size(list.min + vec2(0.0, y), vec2(list.width(), ROW)).shrink2(vec2(0.0, 1.0));
+            let r = ui.interact(rect, id, Sense::click_and_drag());
+            let sel = app.sel_module.as_deref() == Some(key.as_str()) && !app.module_picker;
+            let hover = ui.ctx().animate_bool_with_time(id.with("hover"), r.hovered() && drag.is_none(), 0.1);
+            let rad = CornerRadius::same(kit::radius(ui).nw.saturating_add(1));
+            if is_dragged {
+                let shadow = egui::Shadow { offset: [0, 4], blur: 14, spread: 0, color: Color32::from_black_alpha(if pal.dark { 120 } else { 45 }) };
+                ui.painter().add(shadow.as_shape(rect, rad));
+                ui.painter().rect_filled(rect, rad, pal.surface1());
+            } else if sel {
+                ui.painter().rect_filled(rect, rad, mix(pal.surface0(), pal.accent, 0.28));
+            } else if hover > 0.0 {
+                ui.painter().rect_filled(rect, rad, pal.surface0().gamma_multiply(0.7 * hover));
+            }
+            part_row(app, ui, pal, &tokens[i], rect, hover.max(if sel || is_dragged { 1.0 } else { 0.0 }), id);
+
+            if r.drag_started() {
+                let origin = ui.input(|i| i.pointer.press_origin()).unwrap_or(rect.center());
+                drag = Some((i, origin.y - rect.top()));
+                app.sel_module = Some(key);
+                app.module_picker = false;
+            } else if r.drag_stopped() {
+                if let (Some((d, _)), Some(t)) = (drag.take(), target) {
+                    drop = Some((d, t));
+                }
+            } else if r.clicked() {
+                app.sel_module = Some(key);
+                app.module_picker = false;
+            }
+            r.on_hover_cursor(if drag.is_some() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::PointingHand });
+            if sel && ui.data_mut(|d| d.remove_temp::<bool>(egui::Id::unique("show-selected-part"))).is_some() {
+                ui.scroll_to_rect(rect, None);
+            }
+        }
+        ui.data_mut(|d| d.insert_temp(drag_id, drag));
+        if let Some((from, to)) = drop {
+            if from != to {
+                move_token(app, tokens, from, to);
             }
         }
     });
-    pick
 }
 
-fn field_label(ui: &mut Ui, pal: &Palette, label: &str, help: &str, is_set: bool) {
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(label).color(pal.text()));
-        if !is_set {
-            ui.label(RichText::new("default").size(11.0).color(pal.faint()));
+fn part_row(app: &mut App, ui: &mut Ui, pal: &Palette, t: &Token, rect: egui::Rect, active: f32, id: egui::Id) {
+    let p = ui.painter().clone();
+    // Prompt colours are made for a dark terminal, so deepen them on a light theme.
+    let on_panel = |c: Color32| if pal.dark { c } else { mix(c, Color32::BLACK, 0.38) };
+    let mid = |x: f32| egui::pos2(rect.left() + x, rect.center().y);
+    let left = egui::Align2::LEFT_CENTER;
+    p.text(mid(8.0), left, ic::DOTS_SIX_VERTICAL, egui::FontId::proportional(15.0), pal.faint().gamma_multiply(0.45 + 0.55 * active));
+    let label = |s: &str, font: egui::FontId, col: Color32| {
+        let mut job = egui::text::LayoutJob::simple_singleline(s.to_string(), font, col);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 100.0);
+        let g = p.layout_job(job);
+        p.galley(egui::pos2(rect.left() + 58.0, rect.center().y - g.size().y / 2.0), g, col);
+    };
+    match t {
+        Token::Module(name) if name == "line_break" => {
+            p.text(mid(32.0), left, modules::icon(name), egui::FontId::proportional(16.0), pal.faint());
+            label("New line", egui::FontId::proportional(13.0), pal.faint());
+            p.hline((rect.left() + 122.0)..=(rect.right() - 12.0), rect.center().y, egui::Stroke::new(1.0, theme::hairline(pal)));
         }
+        Token::Module(name) => {
+            let on = app.prompt.enabled(name);
+            let tint = style_color(app, &shown_style(app, name)).map(on_panel).unwrap_or(pal.sub());
+            p.text(mid(32.0), left, modules::icon(name), egui::FontId::proportional(17.0), if on { tint } else { pal.faint().gamma_multiply(0.6) });
+            label(&modules::label(name), egui::FontId::proportional(14.0), if on { pal.text() } else { pal.faint() });
+            let eye = egui::Rect::from_min_max(egui::pos2(rect.right() - 38.0, rect.top()), rect.max);
+            let r = ui.interact(eye, id.with("eye"), Sense::click());
+            let h = ui.ctx().animate_bool_with_time(r.id, r.hovered(), 0.1);
+            let alpha = if on { 0.35 + 0.65 * active } else { 1.0 };
+            let icon = if on { ic::EYE } else { ic::EYE_SLASH };
+            p.text(eye.center(), egui::Align2::CENTER_CENTER, icon, egui::FontId::proportional(16.0), mix(pal.faint(), pal.text(), h).gamma_multiply(alpha));
+            let tip = if on { "Hide this part. Its settings are kept" } else { "Show this part" };
+            if r.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                app.prompt.set_enabled(name, !on);
+            }
+        }
+        Token::Text(t) => {
+            let (text, style, broken) = text_parts(t);
+            p.text(mid(32.0), left, ic::TEXT_T, egui::FontId::proportional(16.0), pal.faint());
+            let c = if broken { pal.text() } else { style_color(app, &style).map(on_panel).unwrap_or(pal.text()) };
+            if text.trim().is_empty() {
+                label("Space", egui::FontId::proportional(13.0), pal.faint());
+            } else {
+                label(&text, egui::FontId::new(15.0, egui::FontFamily::Name("nerd".into())), c);
+            }
+            if broken {
+                p.text(egui::pos2(rect.right() - 19.0, rect.center().y), egui::Align2::CENTER_CENTER, ic::WARNING, egui::FontId::proportional(15.0), pal.warn());
+            }
+        }
+    }
+}
+
+// ── Adding a part ─────────────────────────────────────────────────────────────
+
+fn picker(app: &mut App, ui: &mut Ui, pal: &Palette, tokens: &mut Vec<Token>) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Add a part").size(17.0).family(egui::FontFamily::Name("semibold".into())).color(pal.text()));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if kit::icon_button(ui, pal, ic::X, "Close").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                app.module_picker = false;
+            }
+        });
     });
-    if !help.is_empty() {
-        ui.label(RichText::new(help).size(11.5).color(pal.faint()));
+    ui.label(RichText::new("It goes in after the selected part. Drag it anywhere from there.").small().color(pal.sub()));
+    ui.add_space(4.0);
+    let w = ui.available_width();
+    let r = kit::text_field(ui, &mut app.new_module, "Search, e.g. git, python, battery", w, false);
+    if ui.memory(|m| m.focused().is_none()) {
+        r.request_focus();
+    }
+    let mut pick: Option<Token> = None;
+    let q = app.new_module.trim().to_lowercase();
+    let present: Vec<&str> = tokens.iter().filter_map(|t| if let Token::Module(m) = t { Some(m.as_str()) } else { None }).collect();
+    let item = |ui: &mut Ui, icon: &str, label: &str, about: &str| {
+        let r = ui.add(egui::Button::new(RichText::new(format!("{icon}  {label}")).color(pal.text())).fill(pal.surface0()).min_size(vec2(0.0, 34.0)));
+        r.on_hover_text(about).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+    };
+    if q.is_empty() {
+        ui.add_space(10.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+            if item(ui, ic::TEXT_T, "Text or symbol", "Fixed characters, like ╭─ or a space") {
+                pick = Some(Token::Text(" ".into()));
+            }
+            if item(ui, ic::ARROW_ELBOW_DOWN_LEFT, "New line", "What follows starts on the next line") {
+                pick = Some(Token::Module("line_break".into()));
+            }
+        });
+    }
+    let mut any = false;
+    for cat in Cat::ALL {
+        let items: Vec<&modules::Info> = modules::MODULES
+            .iter()
+            .filter(|m| m.cat == cat && m.name != "line_break" && !present.contains(&m.name))
+            .filter(|m| q.is_empty() || m.label.to_lowercase().contains(&q) || m.name.contains(&q) || m.about.to_lowercase().contains(&q))
+            .collect();
+        if items.is_empty() {
+            continue;
+        }
+        any = true;
+        ui.add_space(12.0);
+        kit::label_caps(ui, pal, cat.label());
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+            for m in items {
+                if item(ui, m.icon, m.label, m.about) {
+                    pick = Some(Token::Module(m.name.to_string()));
+                }
+            }
+        });
+    }
+    // Any other Starship module by its exact name.
+    let exact = !q.is_empty() && modules::info(&q).is_none() && q.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if !any && !q.is_empty() {
+        ui.add_space(12.0);
+        ui.label(RichText::new("Nothing here by that name, or it's already in your prompt.").color(pal.sub()));
+    }
+    if exact && !any && kit::button(ui, pal, Kind::Ghost, Some(ic::PUZZLE_PIECE), &format!("Add Starship module “{q}”")).clicked() {
+        pick = Some(Token::Module(q.clone()));
+    }
+    if let Some(t) = pick {
+        let at = selected_index(app, tokens).map(|i| i + 1).unwrap_or(tokens.len());
+        if let Token::Module(m) = &t {
+            // Some parts are off until told otherwise; adding one means you want to see it.
+            if m != "line_break" && !app.prompt.enabled(m) {
+                app.prompt.set_enabled(m, true);
+            }
+        }
+        app.sel_module = Some(key_of(at, &t));
+        tokens.insert(at, t);
+        app.module_picker = false;
+        ui.data_mut(|d| d.insert_temp(egui::Id::unique("show-selected-part"), true));
+    }
+}
+
+// ── Settings for the selected part ────────────────────────────────────────────
+
+fn inspector(app: &mut App, ui: &mut Ui, pal: &Palette, tokens: &mut Vec<Token>) {
+    let Some(sel) = app.sel_module.clone() else { return };
+    let at = selected_index(app, tokens);
+    let is_text = sel.starts_with(TEXT_SEL);
+    let sub = !is_text && sel.contains('.');
+    let (icon, title, about) = if is_text {
+        (ic::TEXT_T, "Text or symbol".to_string(), "Fixed characters, like ╭─ or a space.".to_string())
+    } else {
+        let about = modules::info(&sel).map(|i| i.about.to_string()).unwrap_or_else(|| format!("Starship module “{sel}”"));
+        (modules::icon(&sel), modules::label(&sel), about)
+    };
+
+    ui.horizontal(|ui| {
+        if sub && kit::icon_button(ui, pal, ic::ARROW_LEFT, "Back").clicked() {
+            app.sel_module = sel.rsplit_once('.').map(|(p, _)| p.to_string());
+        }
+        ui.label(RichText::new(icon).size(22.0).color(pal.accent));
+        ui.add_space(2.0);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            ui.label(RichText::new(title).size(17.0).family(egui::FontFamily::Name("semibold".into())).color(pal.text()));
+            ui.add(egui::Label::new(RichText::new(about).small().color(pal.sub())).truncate());
+        });
+    });
+    ui.add_space(6.0);
+
+    ui.spacing_mut().item_spacing.y = 4.0;
+    if is_text {
+        if let Some((i, Token::Text(t))) = at.and_then(|i| Some((i, tokens.get(i).cloned()?))) {
+            if let Some(new) = text_settings(app, ui, pal, &t) {
+                tokens[i] = Token::Text(new);
+            }
+        }
+    } else if sel == "line_break" {
+        ui.label(RichText::new("Everything after this starts on the next line. There is nothing else to set.").color(pal.sub()));
+        ui.add_space(8.0);
+    } else {
+        module_settings(app, ui, pal, &sel);
+    }
+
+    // Moving without a mouse drag, and removing.
+    if let (Some(i), false) = (at, sub) {
+        hairline(ui, pal);
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.add_enabled_ui(i > 0, |ui| {
+                if kit::button(ui, pal, Kind::Ghost, Some(ic::ARROW_UP), "Move up").clicked() {
+                    move_token(app, tokens, i, i - 1);
+                }
+            });
+            ui.add_enabled_ui(i + 1 < tokens.len(), |ui| {
+                if kit::button(ui, pal, Kind::Ghost, Some(ic::ARROW_DOWN), "Move down").clicked() {
+                    move_token(app, tokens, i, i + 1);
+                }
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let r = kit::button(ui, pal, Kind::Danger, Some(ic::TRASH), "Remove");
+                if r.on_hover_text("Takes it out of the prompt. Its settings stay in starship.toml").clicked() {
+                    tokens.remove(i);
+                    let next = i.min(tokens.len().saturating_sub(1));
+                    app.sel_module = tokens.get(next).map(|t| key_of(next, t));
+                }
+            });
+        });
     }
 }
 
 fn module_settings(app: &mut App, ui: &mut Ui, pal: &Palette, module: &str) {
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(modules::icon(module)).size(22.0).color(pal.accent));
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            ui.label(RichText::new(modules::label(module)).size(16.0).family(egui::FontFamily::Name("semibold".into())).color(pal.text()));
-            if let Some(i) = modules::info(module) {
-                ui.label(RichText::new(i.about).small().color(pal.sub()));
-            }
-        });
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let url = format!("https://starship.rs/config/#{}", module.split('.').next().unwrap_or("").replace('_', "-"));
-            if kit::icon_button(ui, pal, ic::ARROW_SQUARE_OUT, "Every option, in Starship's docs").clicked() {
-                let _ = open::that(url);
-            }
-        });
-    });
-    ui.add_space(8.0);
-    kit::divider(ui, pal);
-    ui.add_space(8.0);
-
     let (current, nested) = app.prompt.options(module);
     let get = |k: &str| current.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
+    let text_of = |k: &str| match get(k) {
+        Some(Scalar::Str(s)) => Some(s),
+        _ => None,
+    };
+    let layout = text_of("format");
+    let sub = module.contains('.');
     let mut set: Vec<(String, Scalar)> = vec![];
     let mut del: Vec<String> = vec![];
 
-    if module == "line_break" {
-        ui.label(RichText::new("Nothing to set: everything after this starts on a new line.").color(pal.sub()));
-    }
-    for opt in modules::suggested(module) {
-        let val = get(opt.key);
-        let is_set = val.is_some();
-        field_label(ui, pal, opt.label, opt.help, is_set);
-        ui.horizontal(|ui| {
-            match opt.kind {
-                modules::Kind::Style => {
-                    let cur = match &val {
-                        Some(Scalar::Str(s)) => s.clone(),
-                        _ => String::new(),
-                    };
-                    ui.vertical(|ui| {
-                        if let Some(new) = style_editor(app, ui, pal, &format!("style-{module}-{}", opt.key), &cur) {
-                            if new.is_empty() { del.push(opt.key.into()) } else { set.push((opt.key.into(), Scalar::Str(new))) }
-                        }
-                    });
-                }
-                modules::Kind::Bool => {
-                    let mut b = matches!(val, Some(Scalar::Bool(true)));
-                    if kit::switch(ui, pal, &mut b).changed() {
-                        set.push((opt.key.into(), Scalar::Bool(b)));
-                    }
-                }
-                modules::Kind::Number => {
-                    // Empty means Starship's default; only whole numbers are written.
-                    let mut s = match val {
-                        Some(Scalar::Int(i)) => i.to_string(),
-                        Some(Scalar::Float(f)) => (f as i64).to_string(),
-                        _ => String::new(),
-                    };
-                    let r = ui.add(egui::TextEdit::singleline(&mut s).hint_text("default").desired_width(90.0));
-                    if r.changed() {
-                        let digits: String = s.chars().filter(|c| c.is_ascii_digit()).collect();
-                        match digits.parse::<i64>() {
-                            Ok(n) => set.push((opt.key.into(), Scalar::Int(n))),
-                            Err(_) => del.push(opt.key.into()),
-                        }
-                    }
-                }
-                modules::Kind::Text | modules::Kind::Symbol | modules::Kind::Format => {
-                    let mut s = match &val {
-                        Some(Scalar::Str(s)) => s.clone(),
-                        Some(other) => format!("{other:?}"),
-                        None => String::new(),
-                    };
-                    let hint = if opt.kind == modules::Kind::Symbol { "Starship's default" } else { "Starship's default" };
-                    let w = if opt.kind == modules::Kind::Symbol { 140.0 } else { (ui.available_width() - 40.0).max(160.0) };
-                    let r = ui.add(
-                        egui::TextEdit::singleline(&mut s)
-                            .hint_text(hint)
-                            .desired_width(w)
-                            .font(egui::FontId::new(14.0, egui::FontFamily::Name("nerd".into()))),
-                    );
-                    if r.changed() {
-                        if s.is_empty() { del.push(opt.key.into()) } else { set.push((opt.key.into(), Scalar::Str(s))) }
-                    }
-                }
-            }
-            if is_set && kit::icon_button(ui, pal, ic::ARROW_COUNTER_CLOCKWISE, "Back to Starship's default").clicked() {
-                del.push(opt.key.into());
-            }
-        });
-        ui.add_space(10.0);
+    if !sub {
+        let mut on = app.prompt.enabled(module);
+        if kit::switch_row(ui, pal, &mut on, "Show in prompt", "") {
+            app.prompt.set_enabled(module, on);
+        }
     }
 
-    // Settings in the file that the catalogue doesn't describe.
+    for opt in modules::suggested(module) {
+        let is_set = get(opt.key).is_some();
+        match opt.kind {
+            modules::Kind::Style => {
+                // A colour written into the layout wins over the style option, so edit the one that counts.
+                let inline = layout.as_ref().and_then(|l| modules::layout_style(l).map(|r| (l.clone(), r)));
+                let cur = match &inline {
+                    Some((l, r)) => l[r.clone()].to_string(),
+                    None => text_of(opt.key).unwrap_or_else(|| modules::default_style(module).into()),
+                };
+                let mut reset = false;
+                let new = block(ui, pal, opt.label, (is_set && inline.is_none()).then_some(&mut reset), |ui| style_controls(app, ui, pal, &cur));
+                match (new, inline) {
+                    (Some(s), Some((mut l, r))) => {
+                        l.replace_range(r, &s);
+                        set.push(("format".into(), Scalar::Str(l)));
+                    }
+                    // Nothing picked means plain text, which Starship calls "none". Reset brings its default back.
+                    (Some(s), None) if s.is_empty() => set.push((opt.key.into(), Scalar::Str("none".into()))),
+                    (Some(s), None) => set.push((opt.key.into(), Scalar::Str(s))),
+                    _ => {}
+                }
+                if reset {
+                    del.push(opt.key.into());
+                }
+            }
+            modules::Kind::Format if opt.key == "format" => {} // under More options
+            modules::Kind::Format => {
+                // The prompt arrow: a symbol with its own colour.
+                let fallback = if opt.key == "error_symbol" { "[❯](bold red)" } else { "[❯](bold green)" };
+                let val = text_of(opt.key).unwrap_or_else(|| fallback.into());
+                let mut reset = false;
+                let new = block(ui, pal, opt.label, is_set.then_some(&mut reset), |ui| ui.push_id(opt.key, |ui| styled_text(app, ui, pal, &val)).inner);
+                if let Some(s) = new {
+                    set.push((opt.key.into(), Scalar::Str(s)));
+                }
+                if reset {
+                    del.push(opt.key.into());
+                }
+            }
+            // A layout without $symbol never shows it.
+            modules::Kind::Symbol if opt.key == "symbol" && layout.as_ref().is_some_and(|l| !l.contains("$symbol")) => {}
+            _ => {
+                kit::row(ui, pal, opt.label, opt.help, |ui| {
+                    match opt.kind {
+                        modules::Kind::Bool => {
+                            let mut b = match get(opt.key) {
+                                Some(Scalar::Bool(b)) => b,
+                                _ => modules::bool_default(module, opt.key),
+                            };
+                            if kit::switch(ui, pal, &mut b).changed() {
+                                set.push((opt.key.into(), Scalar::Bool(b)));
+                            }
+                        }
+                        modules::Kind::Number => {
+                            // Empty means Starship's default; only whole numbers are written.
+                            let mut s = match get(opt.key) {
+                                Some(Scalar::Int(i)) => i.to_string(),
+                                Some(Scalar::Float(f)) => (f as i64).to_string(),
+                                _ => String::new(),
+                            };
+                            if kit::text_field(ui, &mut s, "default", 80.0, false).changed() {
+                                let digits: String = s.chars().filter(|c| c.is_ascii_digit()).collect();
+                                match digits.parse::<i64>() {
+                                    Ok(n) => set.push((opt.key.into(), Scalar::Int(n))),
+                                    Err(_) => del.push(opt.key.into()),
+                                }
+                            }
+                        }
+                        _ => {
+                            let mut s = text_of(opt.key).unwrap_or_default();
+                            let w = if opt.kind == modules::Kind::Symbol { 90.0 } else { 180.0 };
+                            if nerd_field(ui, &mut s, "default", w).changed() {
+                                if s.is_empty() { del.push(opt.key.into()) } else { set.push((opt.key.into(), Scalar::Str(s))) }
+                            }
+                        }
+                    }
+                    if is_set {
+                        reset_button(ui, pal, opt.key, &mut del);
+                    }
+                });
+            }
+        }
+    }
+
+    // Everything else in the file, one level deeper.
     let known: Vec<&str> = modules::suggested(module).iter().map(|o| o.key).collect();
     let others: Vec<(String, Scalar)> = current.iter().filter(|(k, _)| !known.contains(&k.as_str()) && k != "disabled").cloned().collect();
-    if !others.is_empty() || !nested.is_empty() {
-        kit::divider(ui, pal);
-        ui.add_space(8.0);
-        ui.label(RichText::new("More settings").color(pal.sub()));
-        ui.add_space(4.0);
-        egui::Grid::new(("more", module)).num_columns(3).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
-            for (k, v) in others {
-                ui.label(RichText::new(modules::humanize(&k)).color(pal.text())).on_hover_text(&k);
+    let more_id = egui::Id::unique("prompt-more-options");
+    let mut open = sub || ui.data(|d| d.get_temp(more_id)).unwrap_or(false);
+    if !sub {
+        hairline(ui, pal);
+        kit::disclosure(ui, pal, &mut open, "More options");
+        ui.data_mut(|d| d.insert_temp(more_id, open));
+    }
+    if open {
+        if known.contains(&"format") {
+            let mut s = layout.clone().unwrap_or_default();
+            let mut reset = false;
+            block(ui, pal, "Layout", layout.is_some().then_some(&mut reset), |ui| {
+                ui.label(RichText::new("What this part prints. Starship fills in the $names; [text](bold green) colours text.").small().color(pal.sub()));
+                let w = ui.available_width();
+                if nerd_field(ui, &mut s, "Starship's default", w).changed() {
+                    if s.is_empty() { del.push("format".into()) } else { set.push(("format".into(), Scalar::Str(s.clone()))) }
+                }
+            });
+            if reset {
+                del.push("format".into());
+            }
+        }
+        for (k, v) in others {
+            kit::row(ui, pal, &modules::humanize(&k), "", |ui| {
                 match v {
                     Scalar::Str(mut s) => {
-                        if kit::text_field(ui, &mut s, "", (ui.available_width() - 44.0).max(120.0), true).changed() {
+                        if nerd_field(ui, &mut s, "", 200.0).changed() {
                             set.push((k.clone(), Scalar::Str(s)));
                         }
                     }
@@ -448,38 +669,32 @@ fn module_settings(app: &mut App, ui: &mut Ui, pal: &Palette, module: &str) {
                         }
                     }
                 }
-                if kit::icon_button(ui, pal, ic::ARROW_COUNTER_CLOCKWISE, "Back to Starship's default").clicked() {
-                    del.push(k.clone());
-                }
-                ui.end_row();
-            }
-        });
-        for n in nested {
-            let sub = n.rsplit('.').next().unwrap_or(&n).to_string();
-            if kit::button(ui, pal, Kind::Ghost, Some(ic::CARET_RIGHT), &modules::humanize(&sub)).clicked() {
-                app.sel_module = Some(n);
-            }
+                reset_button(ui, pal, &k, &mut del);
+            });
         }
-    }
-
-    ui.add_space(8.0);
-    ui.collapsing(RichText::new("Add a setting by name").small().color(pal.sub()), |ui| {
-        ui.horizontal(|ui| {
-            kit::text_field(ui, &mut app.new_option, "option name from the docs", 200.0, true);
-            ui.add_enabled_ui(!app.new_option.trim().is_empty(), |ui| {
-                if kit::button(ui, pal, Kind::Secondary, Some(ic::PLUS), "Add").clicked() {
+        for n in nested {
+            let name = modules::humanize(n.rsplit('.').next().unwrap_or(&n));
+            kit::row(ui, pal, &name, "", |ui| {
+                if kit::button(ui, pal, Kind::Secondary, None, "Edit").clicked() {
+                    app.sel_module = Some(n);
+                }
+            });
+        }
+        kit::row(ui, pal, "Add a setting", "By its name in Starship's docs", |ui| {
+            let ready = !app.new_option.trim().is_empty();
+            ui.add_enabled_ui(ready, |ui| {
+                if kit::button(ui, pal, Kind::Secondary, None, "Add").clicked() {
                     let k = std::mem::take(&mut app.new_option).trim().to_string();
                     let v = if k.starts_with("show_") || k.ends_with("_only") { Scalar::Bool(false) } else { Scalar::Str(String::new()) };
                     set.push((k, v));
                 }
             });
+            kit::text_field(ui, &mut app.new_option, "name", 160.0, true);
         });
-    });
-    if module.contains('.') {
-        let parent = module.rsplit_once('.').map(|(p, _)| p.to_string()).unwrap_or_default();
-        if kit::button(ui, pal, Kind::Ghost, Some(ic::ARROW_LEFT), &format!("Back to {}", modules::label(&parent))).clicked() {
-            app.sel_module = Some(parent);
+        if !sub && kit::button(ui, pal, Kind::Ghost, Some(ic::ARROW_SQUARE_OUT), "Every option, in Starship's docs").clicked() {
+            let _ = open::that(format!("https://starship.rs/config/#{}", module.replace('_', "-")));
         }
+        ui.add_space(8.0);
     }
 
     for (k, v) in set {
@@ -490,52 +705,59 @@ fn module_settings(app: &mut App, ui: &mut Ui, pal: &Palette, module: &str) {
     }
 }
 
-/// Settings for a literal piece of the format. Returns the new token text when edited.
-fn text_settings(app: &mut App, ui: &mut Ui, pal: &Palette, t: &str) -> Option<String> {
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(ic::TEXT_T).size(22.0).color(pal.accent));
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            ui.label(RichText::new("Text or symbol").size(16.0).family(egui::FontFamily::Name("semibold".into())).color(pal.text()));
-            ui.label(RichText::new("Fixed characters between parts, like ╭─ or a space.").small().color(pal.sub()));
-        });
-    });
-    ui.add_space(8.0);
-    kit::divider(ui, pal);
-    ui.add_space(8.0);
-
-    let (mut text, mut style) = split_styled(t).unwrap_or((t.to_string(), String::new()));
-    let mut out = None;
-
-    // `╭─(bold green)`: a style written without brackets, which Starship treats as hidden text.
-    let looks_broken = split_styled(t).is_none() && {
-        let tt = t.trim_end();
-        tt.ends_with(')') && tt.contains('(') && !tt.starts_with('(')
-    };
-    if looks_broken {
-        let open = t.rfind('(').unwrap_or(0);
-        let (head, tail) = (t[..open].to_string(), t[open + 1..].trim_end().trim_end_matches(')').to_string());
-        egui::Frame::new().fill(mix(pal.base(), pal.warn(), 0.12)).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(RichText::new(format!("{}  “({tail})” isn't applied: Starship needs [text](style). Right now it shows “{head}” with no colour.", ic::WARNING)).color(pal.text()));
-            if kit::button(ui, pal, Kind::Secondary, Some(ic::MAGIC_WAND), &format!("Colour “{}” {tail}", head.trim())).clicked() {
-                out = Some(format!("[{head}]({tail})"));
-            }
-        });
-        ui.add_space(10.0);
+/// Sits to the left of a row's control, so the controls keep one right edge.
+fn reset_button(ui: &mut Ui, pal: &Palette, key: &str, del: &mut Vec<String>) {
+    if kit::icon_button(ui, pal, ic::ARROW_COUNTER_CLOCKWISE, "Back to Starship's default").clicked() {
+        del.push(key.into());
     }
+}
 
-    field_label(ui, pal, "Text", "Nerd Font symbols work here", true);
-    let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(220.0).font(egui::FontId::new(16.0, egui::FontFamily::Name("nerd".into()))));
-    let text_changed = r.changed();
-    ui.add_space(10.0);
-    field_label(ui, pal, "Colour & weight", "", !style.is_empty());
-    let new_style = style_editor(app, ui, pal, "text-style", &style);
-    if let Some(s) = new_style {
+/// A text field in the prompt's own font, so Nerd Font symbols are readable.
+fn nerd_field(ui: &mut Ui, s: &mut String, hint: &str, w: f32) -> egui::Response {
+    ui.add(
+        egui::TextEdit::singleline(s)
+            .hint_text(hint)
+            .desired_width(w)
+            .margin(vec2(10.0, 6.0))
+            .align(egui::Align2::LEFT_CENTER)
+            .font(egui::FontId::new(14.0, egui::FontFamily::Name("nerd".into()))),
+    )
+}
+
+/// Edit `[text](style)` as a text field plus colour controls. Returns the new format when it changes.
+fn styled_text(app: &App, ui: &mut Ui, pal: &Palette, value: &str) -> Option<String> {
+    let (mut text, mut style, broken) = text_parts(value);
+    let tail = if split_styled(value).is_some() { &value[value.trim_end().len()..] } else { "" };
+    let edited = nerd_field(ui, &mut text, "nothing", 220.0).changed();
+    ui.add_space(6.0);
+    let restyled = style_controls(app, ui, pal, if broken { "" } else { &style });
+    if !edited && restyled.is_none() {
+        return None;
+    }
+    if broken && restyled.is_none() {
+        return Some(format!("{text}({style})"));
+    }
+    if let Some(s) = restyled {
         style = s;
     }
-    if out.is_none() && (text_changed || style != split_styled(t).map(|(_, s)| s).unwrap_or_default()) {
-        out = Some(if style.trim().is_empty() { text.clone() } else { format!("[{text}]({style})") });
+    Some(if style.trim().is_empty() { text } else { format!("[{text}]({style}){tail}") })
+}
+
+/// Settings for a literal piece of the prompt. Returns the new token text when edited.
+fn text_settings(app: &App, ui: &mut Ui, pal: &Palette, t: &str) -> Option<String> {
+    let (text, style, broken) = text_parts(t);
+    let mut fixed = None;
+    if broken {
+        egui::Frame::new().fill(mix(pal.base(), pal.warn(), 0.12)).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::symmetric(14, 10)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(format!("This is meant to be “{style}”, but the brackets Starship needs are missing, so it has no colour.")).color(pal.text()));
+            ui.add_space(4.0);
+            if kit::button(ui, pal, Kind::Secondary, Some(ic::MAGIC_WAND), &format!("Make it {style}")).clicked() {
+                fixed = Some(format!("[{text}]({style})"));
+            }
+        });
+        ui.add_space(8.0);
     }
-    if out.as_deref() == Some(t) { None } else { out }
+    let edited = block(ui, pal, "Text", None, |ui| styled_text(app, ui, pal, t));
+    fixed.or(edited)
 }

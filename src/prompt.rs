@@ -102,14 +102,14 @@ impl Prompt {
         self.doc["format"] = value(s);
     }
     pub fn enabled(&self, module: &str) -> bool {
-        !self.table(module).and_then(|t| t.get("disabled")).and_then(|v| v.as_bool()).unwrap_or(false)
+        !self.table(module).and_then(|t| t.get("disabled")).and_then(|v| v.as_bool()).unwrap_or(crate::modules::off_by_default(module))
     }
     pub fn set_enabled(&mut self, module: &str, on: bool) {
         let t = self.table_mut(module);
-        if on {
+        if on != crate::modules::off_by_default(module) {
             t.remove("disabled");
         } else {
-            t["disabled"] = value(true);
+            t["disabled"] = value(!on);
         }
     }
     pub fn table(&self, path: &str) -> Option<&Table> {
@@ -394,6 +394,18 @@ fn render(toml: &str, cwd: &str, ok_status: bool) -> Result<Vec<(String, Sgr)>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parts_off_by_default_can_be_shown() {
+        let mut p = Prompt::from_str("[time]\nstyle = \"blue\"\n");
+        assert!(!p.enabled("time") && p.enabled("directory"));
+        p.set_enabled("time", true);
+        assert!(p.enabled("time") && p.text().contains("disabled = false"));
+        p.set_enabled("time", false);
+        assert!(!p.enabled("time") && !p.text().contains("disabled"));
+        p.set_enabled("directory", false);
+        assert!(!p.enabled("directory"));
+    }
 
     #[test]
     fn format_roundtrip() {

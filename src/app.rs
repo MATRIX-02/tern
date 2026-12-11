@@ -33,6 +33,8 @@ pub enum Page {
 impl Page {
     /// In Ctrl 1-7 order. Envs is last so the older shortcuts keep their numbers.
     pub const ALL: [Page; 7] = [Page::Sessions, Page::Projects, Page::Ports, Page::Prompt, Page::Shell, Page::Appearance, Page::Envs];
+    /// In sidebar order: what you use daily, then what you set up once.
+    pub const ORDER: [Page; 7] = [Page::Sessions, Page::Projects, Page::Envs, Page::Ports, Page::Prompt, Page::Shell, Page::Appearance];
     pub fn label(self) -> &'static str {
         match self {
             Page::Sessions => "Sessions",
@@ -90,6 +92,14 @@ pub enum PromptTab {
     Toml,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum ShellTab {
+    Commands,
+    Suggestions,
+    Terminal,
+    Advanced,
+}
+
 #[derive(Clone)]
 enum Action {
     Go(Page),
@@ -129,7 +139,6 @@ pub struct App {
     palette_query: String,
     palette_sel: usize,
     // page-local state
-    pub open_session: Option<usize>,
     pub editing_session: Option<usize>,
     pub confirm_delete: Option<String>,
     pub editing_project: Option<usize>,
@@ -145,6 +154,10 @@ pub struct App {
     pub module_picker: bool,
     pub confirm_profile: bool,
     pub show_generated: bool,
+    pub shell_tab: ShellTab,
+    /// The command being edited on the Shell page.
+    pub open_command: Option<usize>,
+    pub show_colours: bool,
     pub first_run_note: Option<String>,
     pub vault: crate::vault::Vault,
     /// Why the vault couldn't be opened. While set, it must not be written.
@@ -253,7 +266,6 @@ impl App {
             palette_open: false,
             palette_query: String::new(),
             palette_sel: 0,
-            open_session: None,
             editing_session: None,
             confirm_delete: None,
             editing_project: None,
@@ -269,6 +281,9 @@ impl App {
             module_picker: false,
             confirm_profile: false,
             show_generated: false,
+            shell_tab: ShellTab::Commands,
+            open_command: None,
+            show_colours: false,
             first_run_note,
             vault,
             vault_error,
@@ -452,8 +467,8 @@ impl App {
         }
         ctx.request_repaint_after(Duration::from_millis(32));
         let n = self.toasts.len();
-        egui::Area::new(egui::Id::new("toasts"))
-            .anchor(egui::Align2::RIGHT_BOTTOM, vec2(-20.0, -64.0))
+        egui::Area::new(egui::Id::unique("toasts"))
+            .anchor(egui::Align2::RIGHT_BOTTOM, vec2(-20.0, -20.0))
             .order(egui::Order::Foreground)
             .interactable(false)
             .show(ctx, |ui| {
@@ -515,7 +530,7 @@ impl App {
             v.push((format!("Free port {}", l.port), format!("stop {} ({})", l.process, l.pid), ic::PROHIBIT, Action::Kill(l.pid, l.port)));
         }
         drop(snap);
-        for p in Page::ALL {
+        for p in Page::ORDER {
             v.push((format!("Go to {}", p.label()), String::new(), p.icon(), Action::Go(p)));
         }
         v
@@ -554,9 +569,9 @@ impl App {
             run = hits.get(self.palette_sel).map(|(_, i)| items[*i].3.clone());
         }
 
-        let modal = egui::Modal::new(egui::Id::new("palette"))
+        let modal = egui::Modal::new(egui::Id::unique("palette"))
             .backdrop_color(Color32::from_black_alpha(if pal.dark { 120 } else { 60 }))
-            .area(egui::Modal::default_area(egui::Id::new("palette-area")).anchor(egui::Align2::CENTER_TOP, vec2(0.0, 110.0)))
+            .area(egui::Modal::default_area(egui::Id::unique("palette-area")).anchor(egui::Align2::CENTER_TOP, vec2(0.0, 110.0)))
             .frame(
                 egui::Frame::new()
                     .fill(pal.mantle())
@@ -655,18 +670,6 @@ pub fn ease_out(t: f32) -> f32 {
 
 
 // ── Prompt rendering helpers ──────────────────────────────────────────────────
-
-pub fn first_line(spans: &[(String, Sgr)]) -> Vec<(String, Sgr)> {
-    let mut out = vec![];
-    for (t, s) in spans {
-        if let Some(idx) = t.find('\n') {
-            out.push((t[..idx].to_string(), *s));
-            break;
-        }
-        out.push((t.clone(), *s));
-    }
-    out
-}
 
 fn xterm256(i: u8, pal: &Palette) -> Color32 {
     match i {

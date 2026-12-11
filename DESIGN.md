@@ -5,8 +5,8 @@ Mode: Operate. Tern sits next to a dark Windows Terminal and is used many times 
 ## Direction
 
 - **Thesis:** an instrument panel for the shell, not a settings dialog. Every surface shows live truth: real ports, real branches, the real prompt.
-- **World:** a file-manager shell (after rustyfiles): frameless window, a tab-style title bar, an address bar with breadcrumbs, a grouped sidebar sitting on the window floor, and one inset content card with a hairline edge and a status bar. Default neutrals are Graphite (dark) and Porcelain (light), untinted greys; Catppuccin flavours remain. Hairlines are text colour at low alpha. Mica is opt-in. One accent is used only for primary actions, selection and focus. Green, yellow and red mean live, partial and failed.
-- **Signature:** the live prompt in the status bar, bottom right. It shows the actual `starship` output for the selected project and stays dark even in Latte, because it is the terminal.
+- **World:** a settings-app shell. One full-height sidebar (logo, search, seven pages, save state) sits on the window floor, and the page fills the rest to the window's edges. There is no title bar, tab, address bar, breadcrumb or status bar: the selected sidebar row and the page title already say where you are. A 36 px strip above the page drags the window and holds the caption buttons; scrolled content fades out under it. Collapsed (Ctrl B), the sidebar keeps its icons, so no page is ever more than one click away. Default neutrals are Graphite (dark) and Porcelain (light), untinted greys; Catppuccin flavours remain. Hairlines are text colour at low alpha. Mica is opt-in. One accent is used only for primary actions, selection and focus. Green, yellow and red mean live, partial and failed.
+- **Signature:** the live prompt on the Prompt page. It shows the actual `starship` output for the selected project, stays in view while you edit, and stays dark even in a light theme, because it is the terminal.
 
 ## Tokens (in code: `src/theme.rs`, `src/kit.rs`)
 
@@ -22,5 +22,13 @@ Mode: Operate. Tern sits next to a dark Windows Terminal and is used many times 
 ## Rules
 
 - Elevation is drawn as fill steps (crust → base → mantle → surface0), not borders. Borders appear only for focus and selection.
-- Destructive actions confirm inline (Delete → Confirm delete). There are no modals except the command palette.
+- Destructive actions confirm inline (Delete → Confirm delete). There are no modals except the command palette. The confirm button never appears where the first click landed.
 - Monospace is used only for data a user types or reads back exactly.
+
+## Page shapes
+
+- **Work pages** (Sessions, Projects, Envs, Ports) use up to 1180 px.
+- **Settings pages** (Shell, Appearance) are one column, 720 px at most: named groups (`kit::group`) of rows (`kit::row`), title and help on the left, control on the right edge. A switch row flips wherever you click it. When a page would need more than about three groups, split it into named sections.
+- **The prompt editor** fills the height. The preview and toolbar never scroll; the list of parts and the selected part's settings scroll separately. Parts are dragged into order, stay under the pointer at the point they were grabbed, and the rest glide out of the way (160 ms, interruptible). Move up and Move down do the same without dragging.
+- Show the common settings first and put raw formats, unlisted options and generated files under More options or Advanced.
+- A control edits what is really in effect. If a prompt part's colour is written into its layout, the swatches change it there; unset options show Starship's own default.
