@@ -379,6 +379,29 @@ impl App {
         }
     }
 
+    /// Write the variables on screen, saved or not, to a plain env file of the person's choosing.
+    pub fn export_env(&mut self) {
+        let Some(d) = &self.env_draft else { return };
+        let Some(p) = self.cfg.projects.iter().find(|p| p.id == d.project_id) else { return };
+        let vars = match env::clean(&d.vars()) {
+            Ok(v) => v,
+            Err(e) => return self.toast(ToastKind::Err, format!("Not exported. {e}")),
+        };
+        let (env, own) = (d.env.clone(), env::target(p));
+        // Windows won't open the dialog with a name it can't save.
+        let name: String = p.key.chars().map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '-' } else { c }).collect();
+        let picked = rfd::FileDialog::new().set_title(format!("Export {env} for {}", p.title)).add_filter("Env file", &["env"]).add_filter("All files", &["*"]).set_file_name(format!("{name}.{env}.env")).save_file();
+        let Some(file) = picked else { return };
+        // Written from here, it would lose the mark that tells Tern which env it holds.
+        if std::fs::canonicalize(&file).is_ok_and(|f| std::fs::canonicalize(&own).is_ok_and(|o| f == o)) {
+            return self.toast(ToastKind::Info, format!("That's the project's own env file. Choose Use {env} to switch it instead."));
+        }
+        match std::fs::write(&file, env::body(&vars)) {
+            Ok(()) => self.toast(ToastKind::Ok, format!("Exported {env} to {}. It's plain text, so be careful who you send it to.", file.display())),
+            Err(e) => self.toast(ToastKind::Err, format!("Couldn't write {}: {e}", file.display())),
+        }
+    }
+
     pub fn save_env(&mut self) {
         self.confirm_delete = None;
         let Some(d) = &self.env_draft else { return };

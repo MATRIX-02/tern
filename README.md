@@ -6,7 +6,11 @@ A control center for your shell. Tern holds your projects, multi-tab sessions, P
 
 ## Run it
 
-Download `tern.exe` from the [latest release](https://github.com/MATRIX-02/tern/releases/latest), or build it yourself:
+Download `Tern-Setup.exe` from the [latest release](https://github.com/MATRIX-02/tern/releases/latest) and run it. It installs Tern for your Windows account, without needing an administrator, and adds it to the Start menu. To remove it, use Windows Settings → Apps. Your settings and PowerShell profile stay.
+
+Tern isn't code-signed, so Windows may say it protected your PC. Choose **More info → Run anyway**.
+
+To run Tern without installing it, download `tern.exe` instead, or build it yourself:
 
 ```powershell
 D:\Tools\tern\target\release\tern.exe            # opens on your start page
@@ -19,7 +23,7 @@ Rebuild with `cargo build --release`. Run the tests with `cargo test`.
 
 Tern looks for a new release on GitHub when it starts and every hour after. When there is one, **Update Tern** appears at the foot of the sidebar with its notes; it installs only when you click, after checking the download against the checksum GitHub lists. Turn the check off under **About**. Versions up to 0.3.0 can't update themselves, so replace those by hand once.
 
-To publish a release, commit your work and run `.\release.ps1 0.3.0`. It tests, builds, pushes and uploads `tern.exe` from this PC; there is no CI.
+To publish a release, commit your work and run `.\release.ps1 0.3.0`. It tests, builds, pushes and uploads `Tern-Setup.exe` and `tern.exe` from this PC; there is no CI. They are the same program: under the first name, it installs itself (`src/installer.rs`). In-app updates download `tern.exe`, so keep both names.
 
 ## First run
 
@@ -76,6 +80,7 @@ In a terminal:
 
 - **Which file:** an existing `.env.local`, otherwise `.env`. New Node projects get `.env.local`. You can set another name on the Projects page.
 - **Running servers:** Vite restarts by itself. For `uvicorn ... --reload`, Tern updates the modified time of the app module (such as `main.py`), because uvicorn doesn't watch `.env`. The file's contents don't change. Other servers need a manual restart.
+- **Exporting one env:** open the **More** menu (the three dots) beside the project's name and choose **Export to an env file**. The file is plain text. To export every project's envs, encrypted, use **Backup**.
 - **Changes made outside Tern:** Tern won't overwrite a file holding values it hasn't saved. You choose to save them or replace the file. **Restore previous file** brings back the last one it replaced.
 - **What encryption covers:** the vault uses Windows DPAPI, so it can't be read if it's copied to another PC or Windows account, and that includes you after a reinstall. Export your envs to keep a copy that can. It doesn't protect against programs running as you. The live env file in a project is plain text, because your apps have to read it, so keep it in `.gitignore`.
 

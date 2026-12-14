@@ -161,7 +161,7 @@ fn exe() -> Result<PathBuf> {
 }
 
 /// Next to Tern, so that moving it into place can't fail halfway across drives.
-fn beside(exe: &Path, what: &str) -> PathBuf {
+pub fn beside(exe: &Path, what: &str) -> PathBuf {
     exe.with_extension(format!("{what}.exe"))
 }
 
@@ -196,7 +196,7 @@ fn sha256(b: &[u8]) -> String {
 }
 
 /// Windows won't overwrite a running program, but it will rename one.
-fn swap(exe: &Path, new: &Path) -> Result<()> {
+pub fn swap(exe: &Path, new: &Path) -> Result<()> {
     let old = beside(exe, "old");
     let _ = std::fs::remove_file(&old);
     std::fs::rename(exe, &old).context("couldn't move the current version aside. Close any other Tern windows and try again")?;

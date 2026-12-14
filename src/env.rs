@@ -103,7 +103,8 @@ pub fn clean(vars: &[Var]) -> Result<Vec<Var>> {
     Ok(out)
 }
 
-fn body(vars: &[Var]) -> String {
+/// The variables alone, without the line that marks a file as Tern's.
+pub fn body(vars: &[Var]) -> String {
     vars.iter().map(|v| format!("{}={}\n", v.key, v.value)).collect()
 }
 
@@ -431,6 +432,14 @@ mod tests {
         assert_eq!(state_of(&text.replace('\n', "\r\n")), managed(false));
         assert_eq!(state_of(&text.replace("A=1", "A=2")), managed(true));
         assert_eq!(state_of("A=1\n"), State::Unmanaged);
+    }
+
+    #[test]
+    fn exported_files_read_back_and_stay_unmanaged() {
+        let vars = [v("A", "\"x # y\""), v("URL", "http://h/?a=b#c"), v("PEM", "'x\ny'"), v("EMPTY", "")];
+        let text = body(&vars);
+        assert!(parse(&text).0 == vars);
+        assert_eq!(state_of(&text), State::Unmanaged);
     }
 
     #[test]

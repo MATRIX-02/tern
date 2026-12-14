@@ -15,6 +15,7 @@ $PSNativeCommandUseErrorActionPreference = $true  # a failing cargo, git or gh s
 Set-Location $PSScriptRoot
 $tag = "v$Version"
 $exe = 'target\release\tern.exe'
+$setup = 'target\release\Tern-Setup.exe'
 
 # Check everything that could go wrong before changing anything.
 if (git status --porcelain) { throw 'Commit or stash your changes first, so the release matches the source.' }
@@ -29,6 +30,7 @@ try {
     [IO.File]::WriteAllText("$PSScriptRoot\Cargo.toml", ([regex]'(?m)^version = "[^"]+"').Replace($toml, "version = `"$Version`"", 1))
     cargo test --quiet
     cargo build --release --quiet
+    Copy-Item $exe $setup -Force  # the same program: under this name, it installs itself
 }
 catch {
     git checkout --quiet -- Cargo.toml Cargo.lock
@@ -41,7 +43,7 @@ if (git status --porcelain) {
 }
 git push origin main
 $notesArgs = if ($Notes) { @('--notes', $Notes) } else { @('--generate-notes') }
-gh release create $tag $exe --target (git rev-parse HEAD) --title "Tern $Version" @notesArgs
+gh release create $tag $setup $exe --target (git rev-parse HEAD) --title "Tern $Version" @notesArgs
 
 # Update the copy at the repo root, which shortcuts may point to. It's locked while Tern is running.
 try { Copy-Item $exe tern.exe -Force }

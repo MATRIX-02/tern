@@ -4,6 +4,7 @@ mod app;
 mod config;
 mod env;
 mod generate;
+mod installer;
 mod kit;
 mod launch;
 mod live;
@@ -24,7 +25,15 @@ fn main() -> eframe::Result {
     if args.first().is_some_and(|a| a == "env") {
         std::process::exit(env::cli(&args[1..]));
     }
+    let quiet = args.iter().any(|a| a == "--quiet");
+    if installer::is_setup() {
+        std::process::exit(installer::setup(quiet));
+    }
+    if args.first().is_some_and(|a| a == "uninstall") {
+        std::process::exit(installer::uninstall(quiet));
+    }
     update::clean_up();
+    installer::refresh();
     let icon = image::load_from_memory(include_bytes!("../assets/tern-256.png"))
         .map(|img| {
             let img = img.to_rgba8();

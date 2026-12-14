@@ -264,6 +264,7 @@ enum Do {
     Discard,
     Import,
     ImportFile,
+    Export,
     Paste(String),
     Delete,
     Use,
@@ -315,6 +316,9 @@ fn editor(app: &mut App, ui: &mut Ui, pal: &Palette) {
             if kit::menu_item(ui, pal, ic::COPY, "Copy all as text", !d.rows.is_empty()) {
                 let text: String = d.rows.iter().map(|r| format!("{}={}\n", r.var.key, r.var.value)).collect();
                 ui.ctx().copy_text(text);
+            }
+            if kit::menu_item(ui, pal, ic::EXPORT, "Export to an env file…", !d.rows.is_empty()) {
+                act = Some(Do::Export);
             }
             if kit::menu_item(ui, pal, ic::ARROW_COUNTER_CLOCKWISE, &format!("Restore previous {file_label}"), can_restore) {
                 act = Some(Do::Restore);
@@ -441,6 +445,7 @@ fn editor(app: &mut App, ui: &mut Ui, pal: &Palette) {
                 app.import_env_file(&f);
             }
         }
+        Some(Do::Export) => app.export_env(),
         Some(Do::Paste(t)) => {
             if t.trim().is_empty() {
                 app.toast(ToastKind::Info, "Paste some KEY=value lines first.");
