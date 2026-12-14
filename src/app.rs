@@ -10,7 +10,11 @@ use eframe::egui::{
 };
 mod chrome;
 mod envs;
+mod setup;
+mod transfer;
+mod update;
 pub use envs::{EnvDraft, Row};
+pub use transfer::Transfer;
 
 use egui_phosphor::regular as ic;
 use fuzzy_matcher::FuzzyMatcher;
@@ -109,6 +113,10 @@ enum Action {
     Editor(String),
     Explorer(String),
     Kill(u32, u16),
+    Env(String),
+    Export,
+    Import,
+    Setup,
 }
 
 pub struct App {
@@ -165,6 +173,15 @@ pub struct App {
     /// (project, env) switches waiting on a choice, because the file has unsaved outside changes.
     pub env_held: Vec<(String, String)>,
     pub env_draft: Option<EnvDraft>,
+    /// Where a click was headed when unsaved env changes got in the way.
+    pub env_next: Option<(String, String)>,
+    pub env_filter: String,
+    /// The list of env names is open in place of the editor.
+    pub env_manage: bool,
+    pub setup: setup::Setup,
+    pub update: update::Update,
+    /// Export or import, open in place of the page.
+    pub transfer: Option<Transfer>,
     pub new_env: String,
     /// (current name, new name) while renaming.
     pub env_rename: Option<(String, String)>,
@@ -173,6 +190,7 @@ pub struct App {
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let paths = Paths::resolve();
+        let first_run = !paths.config.exists();
         let mut first_run_note = None;
         let mut cfg = if paths.config.exists() {
             match Config::load(&paths.config) {
@@ -220,7 +238,7 @@ impl App {
                 .or_else(|| dirs::home_dir().map(|h| h.join(".config").join("starship.toml")).filter(|p| p.exists()));
             src.and_then(|p| std::fs::read_to_string(p).ok())
         });
-        let prompt_text = prompt_text.unwrap_or_else(|| "add_newline = false\nformat = \"$all\"\n".into());
+        let prompt_text = prompt_text.unwrap_or_else(|| crate::prompt::STARTER.into());
         let prompt = Prompt::from_str(&prompt_text);
 
         let live = Live::start(cc.egui_ctx.clone());
@@ -239,6 +257,8 @@ impl App {
             cc.egui_ctx.load_texture("tern-logo", ci, egui::TextureOptions::LINEAR)
         });
 
+        let font_index = scan_fonts();
+        let status = crate::setup::check(&font_index, profile_connected(&paths));
         let mut app = Self {
             saved_cfg: cfg.clone(),
             saved_prompt: String::new(), // force first save so generated files exist
@@ -250,7 +270,9 @@ impl App {
             page,
             pal,
             applied: None,
-            font_index: scan_fonts(),
+            font_index,
+            setup: setup::Setup::new(status),
+            update: Default::default(),
             live,
             preview: Preview::default(),
             preview_project,
@@ -289,12 +311,20 @@ impl App {
             vault_error,
             env_held: vec![],
             env_draft: None,
+            env_next: None,
+            env_filter: String::new(),
+            env_manage: false,
+            transfer: None,
             new_env: String::new(),
             env_rename: None,
         };
         if let Some(n) = app.first_run_note.clone() {
             app.toast(ToastKind::Info, n);
         }
+        if let Some(f) = app.setup.status.font.clone().filter(|_| !app.font_index.contains_key(&app.cfg.appearance.prompt_font)) {
+            app.cfg.appearance.prompt_font = f;
+        }
+        app.setup.open = first_run && app.setup.status.todo() > 0;
         app.apply_look(&cc.egui_ctx);
         if let Some(m) = args.iter().position(|a| a == "--select").and_then(|i| args.get(i + 1)) {
             app.sel_module = Some(m.clone());
@@ -393,7 +423,7 @@ impl App {
     }
 
     pub fn profile_connected(&self) -> bool {
-        std::fs::read_to_string(&self.paths.user_profile).map(|t| t.contains(generate::HOOK_MARKER)).unwrap_or(false)
+        profile_connected(&self.paths)
     }
 
     pub fn launch_session(&mut self, i: usize) {
@@ -408,7 +438,10 @@ impl App {
                 self.toast(if missing.is_empty() { ToastKind::Ok } else { ToastKind::Info }, msg);
                 self.live.refresh();
             }
-            Err(e) => self.toast(ToastKind::Err, format!("Couldn't launch “{}”: {e:#}", s.name)),
+            Err(e) => {
+                self.toast(ToastKind::Err, format!("Couldn't launch “{}”: {e:#}.", s.name));
+                self.explain_launch_failure();
+            }
         }
     }
 
@@ -416,7 +449,10 @@ impl App {
         let Some(p) = self.cfg.project(key).cloned() else { return };
         match launch::open_tabs(&self.cfg, None, &[(&p, "")]) {
             Ok(_) => self.toast(ToastKind::Ok, format!("Opened a tab in {}.", p.title)),
-            Err(e) => self.toast(ToastKind::Err, format!("Couldn't open a terminal: {e:#}")),
+            Err(e) => {
+                self.toast(ToastKind::Err, format!("Couldn't open a terminal: {e:#}."));
+                self.explain_launch_failure();
+            }
         }
     }
     pub fn open_editor(&mut self, key: &str) {
@@ -467,8 +503,10 @@ impl App {
         }
         ctx.request_repaint_after(Duration::from_millis(32));
         let n = self.toasts.len();
+        // The env editor's save bar is in this corner.
+        let saving = self.page == Page::Envs && !self.overlay() && self.env_draft.as_ref().is_some_and(|d| d.dirty());
         egui::Area::new(egui::Id::unique("toasts"))
-            .anchor(egui::Align2::RIGHT_BOTTOM, vec2(-20.0, -20.0))
+            .anchor(egui::Align2::RIGHT_BOTTOM, vec2(-20.0, if saving { -84.0 } else { -20.0 }))
             .order(egui::Order::Foreground)
             .interactable(false)
             .show(ctx, |ui| {
@@ -523,6 +561,9 @@ impl App {
         for p in &self.cfg.projects {
             v.push((format!("Terminal in {}", p.title), p.key.clone(), ic::TERMINAL_WINDOW, Action::Terminal(p.key.clone())));
             v.push((format!("Open {} in editor", p.title), p.key.clone(), ic::CODE, Action::Editor(p.key.clone())));
+            if !self.cfg.envs.is_empty() {
+                v.push((format!("Edit envs for {}", p.title), p.key.clone(), ic::KEY, Action::Env(p.id.clone())));
+            }
             v.push((format!("Reveal {} in Explorer", p.title), p.key.clone(), ic::FOLDER_OPEN, Action::Explorer(p.key.clone())));
         }
         let snap = self.live.snap.lock().unwrap();
@@ -530,6 +571,9 @@ impl App {
             v.push((format!("Free port {}", l.port), format!("stop {} ({})", l.process, l.pid), ic::PROHIBIT, Action::Kill(l.pid, l.port)));
         }
         drop(snap);
+        v.push(("Export settings and envs".into(), String::new(), ic::EXPORT, Action::Export));
+        v.push(("Import settings and envs".into(), String::new(), ic::DOWNLOAD_SIMPLE, Action::Import));
+        v.push(("Set up this PC".into(), String::new(), ic::WRENCH, Action::Setup));
         for p in Page::ORDER {
             v.push((format!("Go to {}", p.label()), String::new(), p.icon(), Action::Go(p)));
         }
@@ -628,8 +672,16 @@ impl App {
         }
         if let Some(a) = run {
             self.palette_open = false;
+            self.close_overlay();
             match a {
                 Action::Go(p) => self.page = p,
+                Action::Env(id) => {
+                    let env = self.env_draft.as_ref().map(|d| d.env.clone()).filter(|e| self.cfg.envs.contains(e)).or_else(|| self.cfg.envs.first().cloned());
+                    self.open_env(&id, &env.unwrap_or_default());
+                }
+                Action::Export => self.start_export(),
+                Action::Import => self.start_import(),
+                Action::Setup => self.open_setup(),
                 Action::Launch(i) => self.launch_session(i),
                 Action::Switch(i, e) => {
                     self.switch_session(i, &e);
@@ -654,14 +706,21 @@ impl App {
         if pal_key {
             if self.palette_open { self.palette_open = false } else { self.open_palette() }
         }
-        if save {
+        if save && self.page == Page::Envs && !self.overlay() && self.env_draft.as_ref().is_some_and(|d| d.dirty()) {
+            self.save_env();
+        } else if save {
             self.save_now();
             self.toast(ToastKind::Ok, "Saved. Run `reload` in open terminals to pick up changes.");
         }
         if let Some(n) = num {
             self.page = Page::ALL[n];
+            self.close_overlay();
         }
     }
+}
+
+fn profile_connected(paths: &Paths) -> bool {
+    std::fs::read_to_string(&paths.user_profile).is_ok_and(|t| t.contains(generate::HOOK_MARKER))
 }
 
 pub fn ease_out(t: f32) -> f32 {

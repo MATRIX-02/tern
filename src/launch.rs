@@ -37,6 +37,16 @@ fn nonce() -> u128 {
 /// With a session name, every tab is titled `<session> · <project>` and the title is pinned
 /// (`--suppressApplicationTitle`) so the shell or prompt can't overwrite it; the first tab is focused.
 pub fn open_tabs(cfg: &Config, session: Option<&str>, tabs: &[(&Project, &str)]) -> Result<usize> {
+    if crate::setup::find("wt").is_none() {
+        bail!("Windows Terminal isn't installed");
+    }
+    let shell = cfg.terminal.shell.trim();
+    if crate::setup::find(shell).is_none() {
+        match shell.trim_end_matches(".exe") {
+            "pwsh" => bail!("PowerShell 7 isn't installed"),
+            _ => bail!("there's no program called {shell}. Change it under Shell, Terminal"),
+        }
+    }
     let mut args: Vec<String> = vec!["-w".into(), cfg.terminal.window.clone()];
     let mut n = 0;
     for (p, cmd) in tabs {
@@ -50,6 +60,9 @@ pub fn open_tabs(cfg: &Config, session: Option<&str>, tabs: &[(&Project, &str)])
         args.extend(["new-tab".into(), "--title".into(), title.clone()]);
         if session.is_some() {
             args.push("--suppressApplicationTitle".into());
+        }
+        if let Some(id) = crate::setup::terminal_profile(shell) {
+            args.extend(["-p".into(), id.into()]);
         }
         args.extend(["-d".into(), p.path.clone()]);
         if cmd.trim().is_empty() && session.is_none() {

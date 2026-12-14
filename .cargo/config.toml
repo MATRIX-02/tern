@@ -1,0 +1,3 @@
+# Build the Visual C++ runtime in, so tern.exe opens on a PC that doesn't have it.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

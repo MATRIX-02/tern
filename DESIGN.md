@@ -29,6 +29,9 @@ Mode: Operate. Tern sits next to a dark Windows Terminal and is used many times 
 
 - **Work pages** (Sessions, Projects, Envs, Ports) use up to 1180 px.
 - **Settings pages** (Shell, Appearance) are one column, 720 px at most: named groups (`kit::group`) of rows (`kit::row`), title and help on the left, control on the right edge. A switch row flips wherever you click it. When a page would need more than about three groups, split it into named sections.
+- **Envs** fills the height too: projects on the left, one project's variables on the right, each scrolling on its own. Env tabs sit above the variables, with a dot on the one in the project's file. Edits wait for Save, because saving can rewrite a live file; the save bar appears only when there is something to save, and asks before a click leaves unsaved changes behind.
+- **Export and import** take the place of the page they were opened from, as one settings column, and close back to it.
 - **The prompt editor** fills the height. The preview and toolbar never scroll; the list of parts and the selected part's settings scroll separately. Parts are dragged into order, stay under the pointer at the point they were grabbed, and the rest glide out of the way (160 ms, interruptible). Move up and Move down do the same without dragging.
 - Show the common settings first and put raw formats, unlisted options and generated files under More options or Advanced.
+- When something Tern needs is missing, say so where it matters, with a button that leads to Setup. Nothing is installed without a click.
 - A control edits what is really in effect. If a prompt part's colour is written into its layout, the swatches change it there; unset options show Starship's own default.

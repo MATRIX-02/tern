@@ -18,6 +18,10 @@ pub struct Config {
     pub aliases: Vec<Alias>,
     /// Env names, e.g. local and staging. Their values live in the encrypted vault, never here.
     pub envs: Vec<String>,
+    /// Setup was finished or skipped, so the sidebar stops offering it.
+    pub setup_done: bool,
+    /// Ask GitHub about new versions now and then.
+    pub check_updates: bool,
 }
 
 impl Default for Config {
@@ -35,6 +39,8 @@ impl Default for Config {
             }],
             aliases: vec![],
             envs: vec![],
+            setup_done: false,
+            check_updates: true,
         }
     }
 }

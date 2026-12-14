@@ -230,6 +230,142 @@ pub fn default_style(name: &str) -> &'static str {
         _ => "",
     }
 }
+// ── Words inside a layout: the "via" in `via [$symbol$branch]($style) ` ─────
+
+/// Split a layout into its fixed text and everything else: `$names`, brackets and styles.
+/// There is always one more text than there are other pieces, so a text's place never changes when it's edited.
+fn pieces(layout: &str) -> (Vec<String>, Vec<String>) {
+    let cs: Vec<char> = layout.chars().collect();
+    let (mut texts, mut other) = (vec![String::new()], vec![]);
+    let mut i = 0;
+    while i < cs.len() {
+        let start = i;
+        i += match cs[i] {
+            '\\' if i + 1 < cs.len() => {
+                texts.last_mut().unwrap().extend(&cs[i..i + 2]);
+                i += 2;
+                continue;
+            }
+            '$' if cs.get(i + 1) == Some(&'{') => cs[i..].iter().position(|c| *c == '}').map_or(1, |p| p + 1),
+            '$' => 1 + cs[i + 1..].iter().take_while(|c| c.is_ascii_alphanumeric() || **c == '_').count(),
+            // The style belongs to the bracket it follows.
+            ']' if cs.get(i + 1) == Some(&'(') => cs[i..].iter().position(|c| *c == ')').map_or(1, |p| p + 1),
+            '[' | ']' | '(' | ')' => 1,
+            c => {
+                texts.last_mut().unwrap().push(c);
+                i += 1;
+                continue;
+            }
+        };
+        other.push(cs[start..i].iter().collect());
+        texts.push(String::new());
+    }
+    (texts, other)
+}
+
+fn unescape(s: &str) -> String {
+    let mut out = String::new();
+    let mut cs = s.chars();
+    while let Some(c) = cs.next() {
+        out.push(if c == '\\' { cs.next().unwrap_or(c) } else { c });
+    }
+    out
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Word {
+    /// Which fixed text of the layout this is.
+    pub slot: usize,
+    pub label: String,
+    pub text: String,
+}
+
+pub const BEFORE: &str = "Text before";
+pub const AFTER: &str = "Text after";
+
+/// The fixed text worth editing: always what comes before and after the value, then any words or symbols between.
+pub fn words(layout: &str) -> Vec<Word> {
+    let (texts, other) = pieces(layout);
+    let vars: Vec<usize> = (0..other.len()).filter(|i| other[*i].starts_with('$')).collect();
+    let (Some(&first), Some(&last)) = (vars.first(), vars.last()) else { return vec![] };
+    let wordy = |i: &usize| texts[*i].chars().any(char::is_alphabetic);
+    let end = texts.len() - 1;
+    let before = (0..=first).find(wordy).unwrap_or(0);
+    let after = (last + 1..=end).rev().find(wordy).unwrap_or(end);
+    (0..=end)
+        .filter_map(|i| {
+            let label = if i == before {
+                BEFORE.to_string()
+            } else if i == after {
+                AFTER.to_string()
+            } else if texts[i].contains('\n') {
+                return None;
+            } else if wordy(&i) {
+                match other[i..].iter().find(|o| o.starts_with('$')) {
+                    Some(v) => format!("{BEFORE} {}", humanize(v.trim_matches(['$', '{', '}'])).to_lowercase()),
+                    None => "More text after".into(),
+                }
+            } else if !texts[i].is_ascii() {
+                "Symbol".into()
+            } else {
+                return None;
+            };
+            Some(Word { slot: i, label, text: unescape(&texts[i]) })
+        })
+        .collect()
+}
+
+pub fn word_at(layout: &str, slot: usize) -> String {
+    pieces(layout).0.get(slot).map(|t| unescape(t)).unwrap_or_default()
+}
+
+pub fn set_word(layout: &str, slot: usize, text: &str) -> String {
+    let (mut texts, other) = pieces(layout);
+    if let Some(t) = texts.get_mut(slot) {
+        *t = text.chars().flat_map(|c| "\\$[]()".contains(c).then_some('\\').into_iter().chain([c])).collect();
+    }
+    texts.iter().enumerate().map(|(i, t)| format!("{t}{}", other.get(i).map_or("", String::as_str))).collect()
+}
+
+/// The layout Starship uses when none is set. From `starship print-config --default`.
+pub fn default_layout(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "aws" => r"on [$symbol($profile )(\($region\) )(\[$duration\] )]($style)",
+        "battery" => "[$symbol$percentage]($style) ",
+        "c" => "via [$symbol($version(-$name) )]($style)",
+        "cmd_duration" => "took [$duration]($style) ",
+        "conda" => "via [$symbol$environment]($style) ",
+        "container" => r"[$symbol \[$name\]]($style) ",
+        "directory" => "[$path]($style)[$read_only]($read_only_style) ",
+        "docker_context" => "via [$symbol$context]($style) ",
+        "dotnet" => "via [$symbol($version )(🎯 $tfm )]($style)",
+        "elixir" => r"via [$symbol($version \(OTP $otp_version\) )]($style)",
+        "gcloud" => r"on [$symbol$account(@$domain)(\($region\))]($style) ",
+        "git_branch" => "on [$symbol$branch(:$remote_branch)]($style) ",
+        "git_commit" => r"[\($hash$tag\)]($style) ",
+        "git_metrics" => "([+$added]($added_style) )([-$deleted]($deleted_style) )",
+        "git_state" => r"\([$state( $progress_current/$progress_total)]($style)\) ",
+        "git_status" => r"([\[$all_status$ahead_behind\]]($style) )",
+        "hostname" => "[$ssh_symbol$hostname]($style) in ",
+        "jobs" => "[$symbol$number]($style) ",
+        "kubernetes" => r"[$symbol$context( \($namespace\))]($style) in ",
+        "localip" => "[$localipv4]($style) ",
+        "memory_usage" => "via $symbol[$ram( | $swap)]($style) ",
+        "os" => "[$symbol]($style)",
+        "package" => "is [$symbol$version]($style) ",
+        "python" => r"via [${symbol}${pyenv_prefix}(${version} )(\($virtualenv\) )]($style)",
+        "shell" => "[$indicator]($style) ",
+        "shlvl" => "[$symbol$shlvl]($style) ",
+        "status" => "[$symbol$status]($style) ",
+        "sudo" => "[as $symbol]($style)",
+        "terraform" => "via [$symbol$workspace]($style) ",
+        "time" => "at [$time]($style) ",
+        "username" => "[$user]($style) in ",
+        "bun" | "dart" | "deno" | "golang" | "java" | "kotlin" | "lua" | "nodejs" | "php" | "ruby" | "rust" | "swift" | "zig" => "via [$symbol($version )]($style)",
+        _ => return None,
+    })
+}
+
 // ── Styles: "bold fg:#ff0000 bg:blue italic" ───────────────────────────────
 
 #[derive(Clone, Default, PartialEq)]
@@ -315,6 +451,33 @@ mod tests {
         assert_eq!(&l[layout_style(l).unwrap()], "green bold");
         assert_eq!(layout_style("[$user]($style) "), None);
         assert_eq!(layout_style("plain"), None);
+    }
+    #[test]
+    fn words_in_layouts() {
+        let w = |l: &str| words(l).into_iter().map(|w| (w.label, w.text)).collect::<Vec<_>>();
+        let is = |l: &str, want: &[(&str, &str)]| assert_eq!(w(l), want.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>(), "{l}");
+        is("via [$symbol$branch]($style)", &[(BEFORE, "via "), (AFTER, "")]);
+        is("[$user]($style) in ", &[(BEFORE, ""), (AFTER, " in ")]);
+        is("via [★ $version](green bold) ", &[(BEFORE, "via "), ("Symbol", "★ "), (AFTER, " ")]);
+        is(r"[ran at $time\)]($style)", &[(BEFORE, "ran at "), (AFTER, "")]);
+        is(r"via [$symbol($version \(OTP $otp_version\) )]($style)", &[(BEFORE, "via "), ("Text before otp version", " (OTP "), (AFTER, "")]);
+        assert!(words("plain").is_empty());
+
+        let l = "via [$symbol$branch]($style)";
+        assert_eq!(set_word(l, 0, "on "), "on [$symbol$branch]($style)");
+        assert_eq!(set_word(l, 0, ""), "[$symbol$branch]($style)");
+        // Characters that mean something to Starship stay text, and read back as typed.
+        let odd = set_word(l, 0, r"a$b[(\ ");
+        assert!(odd.ends_with("[$symbol$branch]($style)") && words(&odd)[0].text == r"a$b[(\ ");
+    }
+    #[test]
+    fn splitting_a_layout_loses_nothing() {
+        for m in MODULES {
+            if let Some(l) = default_layout(m.name) {
+                let same = words(l).iter().fold(l.to_string(), |l, w| set_word(&l, w.slot, &w.text));
+                assert_eq!(same, l, "{}", m.name);
+            }
+        }
     }
     #[test]
     fn styled_text() {

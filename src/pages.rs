@@ -1,8 +1,14 @@
 mod customize;
 mod envs;
 mod prompt_parts;
+mod setup;
+mod transfer;
+mod update;
 pub use customize::{appearance, prompt, shell};
 pub use envs::envs;
+pub use setup::setup;
+pub use transfer::transfer;
+pub use update::update;
 use envs::{held_panel, live_label};
 use crate::app::{App, ToastKind};
 use crate::config::{Project, Session, Tab};

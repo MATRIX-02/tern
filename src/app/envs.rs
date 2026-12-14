@@ -2,6 +2,8 @@
 use super::{App, Page, ToastKind};
 use crate::env::{self, Report, State};
 use crate::vault::{Var, Vault};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// An env being edited. Nothing is stored until it's saved.
 pub struct EnvDraft {
@@ -11,8 +13,12 @@ pub struct EnvDraft {
     original: Vec<Var>,
     /// The paste box, when open.
     pub paste: Option<String>,
-    /// Git would commit the env file.
-    pub exposed: bool,
+    /// Shows only variables whose name contains this.
+    pub filter: String,
+    /// The paste box or a row was just added, and should take the keyboard.
+    pub focus_new: bool,
+    /// Git would commit the env file. Filled in from a background check.
+    exposed: Arc<AtomicBool>,
 }
 
 pub struct Row {
@@ -27,6 +33,23 @@ impl EnvDraft {
 
     pub fn dirty(&self) -> bool {
         self.vars() != self.original
+    }
+
+    pub fn exposed(&self) -> bool {
+        self.exposed.load(Ordering::Relaxed)
+    }
+
+    pub fn add_row(&mut self) {
+        self.filter.clear();
+        self.focus_new = true;
+        self.rows.push(Row { var: Var::default(), revealed: true });
+    }
+
+    /// Take the saved values again, keeping what is revealed.
+    fn reload(&mut self, saved: Vec<Var>) {
+        let shown: Vec<String> = self.rows.iter().filter(|r| r.revealed).map(|r| r.var.key.trim().to_string()).collect();
+        self.rows = saved.iter().map(|v| Row { var: v.clone(), revealed: shown.contains(&v.key) }).collect();
+        self.original = saved;
     }
 
     /// Add variables, replacing the values of ones already listed.
@@ -50,7 +73,7 @@ fn skipped_note(skipped: &[usize]) -> String {
 
 impl App {
     /// Change the vault on disk first, then in memory. False when it couldn't be saved.
-    fn edit_vault(&mut self, f: impl FnOnce(&mut Vault)) -> bool {
+    pub(super) fn edit_vault(&mut self, f: impl FnOnce(&mut Vault)) -> bool {
         if let Some(e) = &self.vault_error {
             let e = format!("The env vault is locked: {e}");
             self.toast(ToastKind::Err, e);
@@ -61,6 +84,10 @@ impl App {
         match next.save(&self.paths.vault) {
             Ok(()) => {
                 self.vault = next;
+                // An editor without changes of its own follows what was saved.
+                if self.env_draft.as_ref().is_some_and(|d| !d.dirty()) {
+                    self.reload_draft();
+                }
                 true
             }
             Err(e) => {
@@ -70,7 +97,7 @@ impl App {
         }
     }
 
-    fn finish(&mut self, r: Report, quiet: bool) {
+    pub(super) fn finish(&mut self, r: Report, quiet: bool) {
         for (k, e) in &r.held {
             self.env_held.retain(|(x, _)| x != k);
             self.env_held.push((k.clone(), e.clone()));
@@ -89,7 +116,7 @@ impl App {
         self.live.refresh();
     }
 
-    fn listeners(&self) -> Vec<crate::live::Listener> {
+    pub(super) fn listeners(&self) -> Vec<crate::live::Listener> {
         self.live.snap.lock().unwrap().listeners.clone()
     }
 
@@ -131,8 +158,8 @@ impl App {
     /// Keep outside edits in the env they were made to, then carry on with the switch.
     pub fn save_edits_and_switch(&mut self, key: &str, from: &str, to: &str) {
         let Some(p) = self.cfg.project(key).cloned() else { return };
-        if self.env_draft.as_ref().is_some_and(|d| d.project_id == p.id && d.env == from) {
-            self.toast(ToastKind::Info, format!("{key} ({from}) is open in the editor. Save or cancel it first."));
+        if self.env_draft.as_ref().is_some_and(|d| d.project_id == p.id && d.env == from && d.dirty()) {
+            self.toast(ToastKind::Info, format!("You have unsaved changes to {key} ({from}) on the Envs page. Save or discard them first."));
             return;
         }
         match std::fs::read(env::target(&p)) {
@@ -174,10 +201,6 @@ impl App {
         if new == old {
             return true;
         }
-        if self.env_draft.is_some() {
-            self.toast(ToastKind::Info, "Close the open env first.");
-            return false;
-        }
         if !self.check_name(new) || !self.edit_vault(|v| v.rename_env(old, new)) {
             return false;
         }
@@ -187,6 +210,16 @@ impl App {
             }
         };
         self.cfg.envs.iter_mut().for_each(swap);
+        if let Some(d) = &mut self.env_draft {
+            swap(&mut d.env);
+            let saved = self.vault.vars(&d.project_id, &d.env).cloned().unwrap_or_default();
+            if !d.dirty() {
+                d.reload(saved);
+            }
+        }
+        if let Some((_, e)) = &mut self.env_next {
+            swap(e);
+        }
         for s in &mut self.cfg.sessions {
             swap(&mut s.env);
             s.tabs.iter_mut().for_each(|t| swap(&mut t.env));
@@ -217,9 +250,14 @@ impl App {
             }
             s.tabs.iter_mut().filter(|t| t.env == name).for_each(|t| t.env.clear());
         }
-        if self.env_draft.as_ref().is_some_and(|d| d.env == name) {
+        if let Some(id) = self.env_draft.as_ref().filter(|d| d.env == name).map(|d| d.project_id.clone()) {
             self.env_draft = None;
+            self.env_next = None;
+            if let Some(first) = self.cfg.envs.first().cloned() {
+                self.load_draft(&id, &first);
+            }
         }
+        self.env_next = self.env_next.take().filter(|(_, e)| e != name);
         self.env_held.retain(|(_, e)| e != name);
         self.save_now();
         self.toast(ToastKind::Info, format!("Deleted “{name}”. Env files in your projects weren't touched."));
@@ -229,6 +267,7 @@ impl App {
     pub fn forget_project(&mut self, id: &str) {
         if self.env_draft.as_ref().is_some_and(|d| d.project_id == id) {
             self.env_draft = None;
+            self.env_next = None;
         }
         if self.vault.projects.contains_key(id) {
             self.edit_vault(|v| {
@@ -239,37 +278,90 @@ impl App {
 
     // ── Editing ───────────────────────────────────────────────────────────────
 
+    /// Show a project's env in the editor. With unsaved changes, the save bar asks about them first.
     pub fn open_env(&mut self, project_id: &str, env: &str) {
-        if self.env_draft.as_ref().is_some_and(|d| d.dirty()) {
-            self.toast(ToastKind::Info, "Save or cancel your changes first.");
+        self.page = Page::Envs;
+        self.env_manage = false;
+        self.env_next = None;
+        match &self.env_draft {
+            Some(d) if d.project_id == project_id && d.env == env => {}
+            Some(d) if d.dirty() => self.env_next = Some((project_id.into(), env.into())),
+            _ => self.load_draft(project_id, env),
+        }
+    }
+
+    /// The editor always has something open once there are projects and envs.
+    pub fn ensure_draft(&mut self) {
+        let valid = self.env_draft.as_ref().is_some_and(|d| self.cfg.envs.contains(&d.env) && self.cfg.projects.iter().any(|p| p.id == d.project_id));
+        if valid {
             return;
         }
+        self.env_draft = None;
+        let Some(p) = self.cfg.projects.first() else { return };
+        let live = match env::live_state(&env::target(p)) {
+            Some(State::Managed { env, .. }) if self.cfg.envs.contains(&env) => Some(env),
+            _ => None,
+        };
+        if let Some(e) = live.or_else(|| self.cfg.envs.first().cloned()) {
+            let id = p.id.clone();
+            self.load_draft(&id, &e);
+        }
+    }
+
+    fn reload_draft(&mut self) {
+        if let Some(d) = &mut self.env_draft {
+            d.reload(self.vault.vars(&d.project_id, &d.env).cloned().unwrap_or_default());
+        }
+    }
+
+    /// Go where a click was headed before the save bar asked.
+    fn follow_next(&mut self) {
+        if let Some((id, env)) = self.env_next.take() {
+            self.load_draft(&id, &env);
+        }
+    }
+
+    pub fn discard_env(&mut self) {
+        self.reload_draft();
+        self.follow_next();
+    }
+
+    fn load_draft(&mut self, project_id: &str, env: &str) {
         let Some(p) = self.cfg.projects.iter().find(|p| p.id == project_id) else { return };
         let original = self.vault.vars(project_id, env).cloned().unwrap_or_default();
         let file = env::target(p);
-        // 1 = not ignored. Outside a repo git answers 128, and there's nothing to warn about.
-        let exposed = crate::launch::run_hidden("git", &["-C", &p.path, "check-ignore", "-q"])
-            .arg(&file)
-            .status()
-            .is_ok_and(|s| s.code() == Some(1));
+        let exposed = Arc::new(AtomicBool::new(false));
+        let (flag, dir, live) = (exposed.clone(), p.path.clone(), self.live.clone());
+        std::thread::spawn(move || {
+            // 1 = not ignored. Outside a repo git answers 128, and there's nothing to warn about.
+            let s = crate::launch::run_hidden("git", &["-C", &dir, "check-ignore", "-q"]).arg(&file).status();
+            if s.is_ok_and(|s| s.code() == Some(1)) {
+                flag.store(true, Ordering::Relaxed);
+                live.refresh(); // repaints when it's done
+            }
+        });
         self.env_draft = Some(EnvDraft {
             project_id: project_id.into(),
             env: env.into(),
             rows: original.iter().map(|v| Row { var: v.clone(), revealed: false }).collect(),
             original,
             paste: None,
+            filter: String::new(),
+            focus_new: false,
             exposed,
         });
         self.confirm_delete = None;
-        self.page = Page::Envs;
     }
 
     /// Bring the project's current file into the draft. Commented-out lines are ignored.
     pub fn import_env(&mut self) {
         let Some(id) = self.env_draft.as_ref().map(|d| d.project_id.clone()) else { return };
         let Some(p) = self.cfg.projects.iter().find(|p| p.id == id) else { return };
-        let file = env::target(p);
-        match std::fs::read(&file) {
+        self.import_env_file(&env::target(p));
+    }
+
+    pub fn import_env_file(&mut self, file: &std::path::Path) {
+        match std::fs::read(file) {
             Ok(b) => self.merge_env_text(&String::from_utf8_lossy(&b)),
             Err(e) => self.toast(ToastKind::Err, format!("Couldn't read {}: {e}", file.display())),
         }
@@ -281,11 +373,14 @@ impl App {
         if let Some(d) = &mut self.env_draft {
             d.merge(vars);
         }
-        let kind = if n == 0 || !skipped.is_empty() { ToastKind::Info } else { ToastKind::Ok };
-        self.toast(kind, format!("Added {n} variable{}. Save to keep them.{}", if n == 1 { "" } else { "s" }, skipped_note(&skipped)));
+        // The save bar shows that it worked; only problems need a message.
+        if n == 0 || !skipped.is_empty() {
+            self.toast(ToastKind::Info, format!("Added {n} variable{}.{}", if n == 1 { "" } else { "s" }, skipped_note(&skipped)));
+        }
     }
 
     pub fn save_env(&mut self) {
+        self.confirm_delete = None;
         let Some(d) = &self.env_draft else { return };
         let (id, env) = (d.project_id.clone(), d.env.clone());
         let vars = match env::clean(&d.vars()) {
@@ -295,7 +390,8 @@ impl App {
         if !self.edit_vault(|v| v.set(&id, &env, vars)) {
             return;
         }
-        self.env_draft = None;
+        self.reload_draft();
+        self.follow_next();
         self.save_now(); // the project's id has to be on disk for the vault entry to be found again
         let Some(p) = self.cfg.projects.iter().find(|p| p.id == id).cloned() else { return };
         // If this env is the live one, bring the file up to date.
@@ -315,7 +411,7 @@ impl App {
             }
         });
         if done {
-            self.env_draft = None;
+            self.reload_draft();
             self.confirm_delete = None;
         }
     }
@@ -349,10 +445,14 @@ mod tests {
             rows: vec![Row { var: v("A", "1"), revealed: true }],
             original,
             paste: None,
-            exposed: false,
+            filter: String::new(),
+            focus_new: false,
+            exposed: Arc::default(),
         };
         assert!(!d.dirty());
         d.merge(vec![v("A", "2"), v("B", "3")]);
         assert!(d.dirty() && d.vars() == [v("A", "2"), v("B", "3")]);
+        d.reload(d.vars());
+        assert!(!d.dirty() && d.rows[0].revealed && !d.rows[1].revealed);
     }
 }

@@ -31,6 +31,7 @@ Used at a desk alongside a dark Windows Terminal, many times a day, usually for 
 - Projects: key, title, path; open in a terminal tab, VS Code or Explorer; git branch and stack detection.
 - Sessions: named groups of tabs (project + command), launched as Windows Terminal tabs; live port status per tab.
 - Envs: named variable sets per project, encrypted with DPAPI; switch a whole session's env files at once, from the window or the terminal.
+- Export and import: settings and envs in one file, encrypted with a password when it holds env values.
 - Ports: listening TCP ports with their owning process; kill.
 - Shell: PSReadLine options, built-in utilities, user-defined commands and aliases.
 - Prompt: Starship module order and enablement, per-module options, palette, live preview.

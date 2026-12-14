@@ -335,7 +335,24 @@ fn part_row(app: &mut App, ui: &mut Ui, pal: &Palette, t: &Token, rect: egui::Re
             let on = app.prompt.enabled(name);
             let tint = style_color(app, &shown_style(app, name)).map(on_panel).unwrap_or(pal.sub());
             p.text(mid(32.0), left, modules::icon(name), egui::FontId::proportional(17.0), if on { tint } else { pal.faint().gamma_multiply(0.6) });
-            label(&modules::label(name), egui::FontId::proportional(14.0), if on { pal.text() } else { pal.faint() });
+            // Its own words go around the name as they do in the prompt: "via Git branch".
+            let words = layout_of(app, name).filter(|_| name != "character").map(|l| modules::words(&l)).unwrap_or_default();
+            let word = |l: &str| words.iter().find(|w| w.label == l).map(|w| w.text.trim().to_string()).unwrap_or_default();
+            let mut job = egui::text::LayoutJob::default();
+            let mut add = |s: String, font: egui::FontId, color: Color32| job.append(&s, 0.0, egui::TextFormat { font_id: font, color, valign: Align::Center, ..Default::default() });
+            let nerd = egui::FontId::new(13.0, egui::FontFamily::Name("nerd".into()));
+            let quiet = if on { pal.sub() } else { pal.faint() };
+            let (before, after) = (word(modules::BEFORE), word(modules::AFTER));
+            if !before.is_empty() {
+                add(format!("{before} "), nerd.clone(), quiet);
+            }
+            add(modules::label(name), egui::FontId::proportional(14.0), if on { pal.text() } else { pal.faint() });
+            if !after.is_empty() {
+                add(format!(" {after}"), nerd, quiet);
+            }
+            job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 100.0);
+            let g = p.layout_job(job);
+            p.galley(egui::pos2(rect.left() + 58.0, rect.center().y - g.size().y / 2.0), g, pal.text());
             let eye = egui::Rect::from_min_max(egui::pos2(rect.right() - 38.0, rect.top()), rect.max);
             let r = ui.interact(eye, id.with("eye"), Sense::click());
             let h = ui.ctx().animate_bool_with_time(r.id, r.hovered(), 0.1);
@@ -535,6 +552,14 @@ fn module_settings(app: &mut App, ui: &mut Ui, pal: &Palette, module: &str) {
         }
     }
 
+    if module != "character" {
+        if let Some(l) = layout_of(app, module) {
+            if let Some(new) = word_rows(ui, pal, module, &l) {
+                set.push(("format".into(), Scalar::Str(new)));
+            }
+        }
+    }
+
     for opt in modules::suggested(module) {
         let is_set = get(opt.key).is_some();
         match opt.kind {
@@ -705,6 +730,84 @@ fn module_settings(app: &mut App, ui: &mut Ui, pal: &Palette, module: &str) {
     }
 }
 
+/// The layout a part is drawn with: its own, or Starship's default.
+fn layout_of(app: &App, module: &str) -> Option<String> {
+    let own = app.prompt.table(module).and_then(|t| t.get("format")).and_then(|v| v.as_str()).map(String::from);
+    own.or_else(|| modules::default_layout(module).map(String::from))
+}
+
+/// A word being edited: which one, and whether a space sits on each side of it.
+/// The spaces keep parts apart. They aren't shown in the field, and come back when it is written.
+#[derive(Clone)]
+struct WordField {
+    slot: usize,
+    label: String,
+    lead: bool,
+    trail: bool,
+}
+
+impl WordField {
+    fn new(w: &modules::Word) -> Self {
+        let (blank, after) = (w.text.trim().is_empty(), w.label == modules::AFTER);
+        Self {
+            slot: w.slot,
+            label: w.label.clone(),
+            lead: if blank { after } else { w.text.starts_with(' ') },
+            trail: w.text.ends_with(' ') || w.text.is_empty() && !after,
+        }
+    }
+
+    fn shown<'a>(&self, text: &'a str) -> &'a str {
+        if text.trim_matches(' ').is_empty() && text.len() <= 1 {
+            return "";
+        }
+        let t = if self.lead { text.strip_prefix(' ').unwrap_or(text) } else { text };
+        if self.trail { t.strip_suffix(' ').unwrap_or(t) } else { t }
+    }
+
+    fn written(&self, shown: &str) -> String {
+        let space = |on: bool| if on { " " } else { "" };
+        if shown.is_empty() {
+            // Without a word, the part still needs its gap to the next one.
+            return space(self.trail && self.label == modules::AFTER).into();
+        }
+        format!("{}{shown}{}", space(self.lead), space(self.trail))
+    }
+}
+
+/// The words around and inside a part, such as the "via" before a branch. Returns the new layout when one changes.
+fn word_rows(ui: &mut Ui, pal: &Palette, module: &str, layout: &str) -> Option<String> {
+    let words = modules::words(layout);
+    // While one is being typed in, the rows stay as they were, so clearing a word doesn't take its field away.
+    let id = egui::Id::unique(("prompt-words", module));
+    let held: Option<Vec<WordField>> = ui.data(|d| d.get_temp(id));
+    let fields = held.unwrap_or_else(|| words.iter().map(WordField::new).collect());
+    let (mut new, mut focused) = (None, false);
+    for f in &fields {
+        let text = modules::word_at(layout, f.slot);
+        let mut s = f.shown(&text).to_string();
+        let help = match f.label.as_str() {
+            modules::BEFORE => "Like on, at or via",
+            _ => "",
+        };
+        kit::row(ui, pal, &f.label, help, |ui| {
+            let r = nerd_field(ui, &mut s, "none", if f.label == "Symbol" { 90.0 } else { 180.0 });
+            focused |= r.has_focus();
+            if r.changed() {
+                new = Some(modules::set_word(layout, f.slot, &f.written(&s)));
+            }
+        });
+    }
+    ui.data_mut(|d| {
+        if focused {
+            d.insert_temp(id, fields);
+        } else {
+            d.remove::<Vec<WordField>>(id);
+        }
+    });
+    new
+}
+
 /// Sits to the left of a row's control, so the controls keep one right edge.
 fn reset_button(ui: &mut Ui, pal: &Palette, key: &str, del: &mut Vec<String>) {
     if kit::icon_button(ui, pal, ic::ARROW_COUNTER_CLOCKWISE, "Back to Starship's default").clicked() {
@@ -760,4 +863,29 @@ fn text_settings(app: &App, ui: &mut Ui, pal: &Palette, t: &str) -> Option<Strin
     }
     let edited = block(ui, pal, "Text", None, |ui| styled_text(app, ui, pal, t));
     fixed.or(edited)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typing_a_word_keeps_the_gaps_between_parts() {
+        // Each keystroke is written to the layout and read back, as the editor does.
+        let typed = |layout: &str, label: &str, steps: &[&str]| {
+            let w = modules::words(layout).into_iter().find(|w| w.label == label).unwrap();
+            let f = WordField::new(&w);
+            steps.iter().fold(layout.to_string(), |l, s| {
+                let l = modules::set_word(&l, f.slot, &f.written(s));
+                assert_eq!(f.shown(&modules::word_at(&l, f.slot)), *s, "{l:?}");
+                l
+            })
+        };
+        let (b, a) = (modules::BEFORE, modules::AFTER);
+        assert_eq!(typed("via [$x]($style)", b, &["vi", "", "o", "on", "on ", "on m"]), "on m [$x]($style)");
+        assert_eq!(typed("via [$x]($style)", b, &[""]), "[$x]($style)");
+        assert_eq!(typed("[$x]($style) ", b, &["a"]), "a [$x]($style) ");
+        assert_eq!(typed("[$x]($style) ", a, &["i", "in"]), "[$x]($style) in ");
+        assert_eq!(typed("[$x]($style) in ", a, &[""]), "[$x]($style) ");
+    }
 }

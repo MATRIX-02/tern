@@ -10,7 +10,10 @@ mod live;
 mod modules;
 mod pages;
 mod prompt;
+mod setup;
 mod theme;
+mod transfer;
+mod update;
 mod vault;
 
 use eframe::egui;
@@ -21,6 +24,7 @@ fn main() -> eframe::Result {
     if args.first().is_some_and(|a| a == "env") {
         std::process::exit(env::cli(&args[1..]));
     }
+    update::clean_up();
     let icon = image::load_from_memory(include_bytes!("../assets/tern-256.png"))
         .map(|img| {
             let img = img.to_rgba8();

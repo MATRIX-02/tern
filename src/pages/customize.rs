@@ -7,6 +7,8 @@ use crate::app::{App, Page, PromptTab, ShellTab, ToastKind, layout_ansi};
 use crate::config::{Alias, Command, Density};
 use crate::generate;
 use crate::kit::{self, Kind};
+use crate::setup::Tool;
+use crate::update::{CURRENT, Phase};
 use crate::theme::{self, Flavour, Palette, color_to_hex, hex_to_color, mix};
 use eframe::egui::{self, Align, Color32, CornerRadius, Layout, RichText, Sense, TextStyle, Ui, vec2};
 use egui_phosphor::regular as ic;
@@ -36,6 +38,20 @@ pub fn prompt(app: &mut App, ui: &mut Ui) {
         ui.add_space(8.0);
     }
 
+    if app.prompt.parse_error.is_none() && app.prompt.is_one_block() {
+        kit::panel(ui, &pal, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("This prompt is Starship's all-in-one default, so there are no parts to change yet.").color(pal.text()));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if kit::button(ui, &pal, Kind::Secondary, None, "Split into parts").clicked() {
+                        app.prompt.split_block();
+                        app.mark_prompt_dirty();
+                    }
+                });
+            });
+        });
+        ui.add_space(8.0);
+    }
     preview(app, ui);
     ui.add_space(4.0);
     ui.horizontal(|ui| {
@@ -104,6 +120,16 @@ fn preview(app: &mut App, ui: &mut Ui) {
                     if app.cfg.appearance.motion {
                         ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
                     }
+                }
+                _ if !app.setup.status.has(Tool::Starship) => {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Install Starship to see your prompt here and in your terminals.").color(term.text()));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if kit::button(ui, &app.pal.clone(), Kind::Secondary, None, "Set up").clicked() {
+                                app.open_setup();
+                            }
+                        });
+                    });
                 }
                 Some(Err(e)) => {
                     ui.label(RichText::new(format!("{}  {e}", ic::WARNING)).color(term.err()));
@@ -263,12 +289,22 @@ fn connect_panel(app: &mut App, ui: &mut Ui, pal: &Palette) {
                 ui.label(mono(app.paths.user_profile.display().to_string()).size(11.5).color(pal.faint()));
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if !app.confirm_profile && kit::button(ui, pal, Kind::Primary, None, "Connect profile").clicked() {
+                if !app.setup.status.has(Tool::PowerShell) {
+                    if kit::button(ui, pal, Kind::Primary, None, "Install PowerShell 7").clicked() {
+                        app.open_setup();
+                    }
+                } else if !app.confirm_profile && kit::button(ui, pal, Kind::Primary, None, "Connect profile").clicked() {
                     app.confirm_profile = true;
                 }
             });
         });
         if app.confirm_profile {
+            connect_confirm(app, ui, pal);
+        }
+    });
+}
+
+pub(super) fn connect_confirm(app: &mut App, ui: &mut Ui, pal: &Palette) {
             ui.add_space(8.0);
             ui.label(RichText::new(format!(
                 "Tern will copy your current profile to {} and replace it with a three-line hook that loads {}. Everything it did (projects, sessions, kill-port, act, predict, PSReadLine, Starship) now comes from Tern.",
@@ -284,8 +320,6 @@ fn connect_panel(app: &mut App, ui: &mut Ui, pal: &Palette) {
                     app.confirm_profile = false;
                 }
             });
-        }
-    });
 }
 
 fn shell_commands(app: &mut App, ui: &mut Ui, pal: &Palette) {
@@ -470,6 +504,45 @@ fn shell_terminal(app: &mut App, ui: &mut Ui, pal: &Palette) {
 }
 
 fn shell_advanced(app: &mut App, ui: &mut Ui, pal: &Palette) {
+    kit::group(ui, pal, "This PC", "", |_| {}, |ui| {
+        kit::row(ui, pal, "Setup", "Install and connect what Tern uses", |ui| {
+            if kit::button(ui, pal, Kind::Secondary, None, "Open").clicked() {
+                app.open_setup();
+            }
+        });
+        kit::row(ui, pal, "Settings and envs in one file", "Pick what goes in. Env values are encrypted with a password", |ui| {
+            if kit::button(ui, pal, Kind::Secondary, None, "Export").clicked() {
+                app.start_export();
+            }
+            if kit::button(ui, pal, Kind::Secondary, None, "Import").clicked() {
+                app.start_import();
+            }
+        });
+    });
+    kit::group(ui, pal, "Updates", "", |_| {}, |ui| {
+        let up = app.update.updater.state();
+        let about = match (&up.phase, &up.release, &up.error) {
+            (Phase::Checking, ..) => "Checking".to_string(),
+            (_, Some(r), _) => format!("{} is out", r.version),
+            (_, _, Some(e)) => e.clone(),
+            _ if up.checked => "This is the latest version".into(),
+            _ => String::new(),
+        };
+        kit::row(ui, pal, &format!("Tern {CURRENT}"), &about, |ui| {
+            if up.release.is_some() {
+                if kit::button(ui, pal, Kind::Secondary, None, "See what's new").clicked() {
+                    app.open_update();
+                }
+            } else {
+                ui.add_enabled_ui(up.phase == Phase::Idle, |ui| {
+                    if kit::button(ui, pal, Kind::Secondary, None, "Check now").clicked() {
+                        app.check_for_update(ui.ctx(), false);
+                    }
+                });
+            }
+        });
+        kit::switch_row(ui, pal, &mut app.cfg.check_updates, "Look for updates", "Asks GitHub every hour while Tern is open. Nothing installs until you say so");
+    });
     kit::group(ui, pal, "Extra PowerShell", "Runs as written, just before the prompt starts.", |_| {}, |ui| {
         ui.add_space(10.0);
         ui.add(egui::TextEdit::multiline(&mut app.cfg.shell.extra).code_editor().desired_rows(8).desired_width(f32::INFINITY).margin(vec2(10.0, 8.0)));
@@ -492,7 +565,7 @@ fn shell_advanced(app: &mut App, ui: &mut Ui, pal: &Palette) {
     });
 }
 
-fn connect_profile(app: &mut App) {
+pub(super) fn connect_profile(app: &mut App) {
     let res = (|| -> anyhow::Result<String> {
         app.save_now();
         std::fs::create_dir_all(&app.paths.backups)?;
@@ -511,6 +584,7 @@ fn connect_profile(app: &mut App) {
         Err(e) => app.toast(ToastKind::Err, format!("Couldn't connect the profile: {e:#}. Nothing was replaced.")),
     }
     app.confirm_profile = false;
+    app.check_setup();
 }
 
 // ── Appearance ───────────────────────────────────────────────────────────────

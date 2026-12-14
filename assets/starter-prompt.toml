@@ -1,0 +1,45 @@
+# Your prompt. Change it on Tern's Prompt page, or by hand: https://starship.rs/config/
+add_newline = true
+format = "$directory$git_branch$git_status$nodejs$python$rust$golang$java$cmd_duration$line_break$character"
+
+[directory]
+format = "[$path]($style)[$read_only]($read_only_style) "
+style = "bold cyan"
+read_only = " locked"
+
+[git_branch]
+format = "on [$symbol$branch]($style) "
+symbol = ""
+style = "bold purple"
+
+[git_status]
+format = "([$all_status$ahead_behind]($style) )"
+style = "bold red"
+
+[nodejs]
+format = "(node [$version]($style) )"
+style = "bold green"
+
+[python]
+format = "(python [$version]($style) )"
+style = "bold yellow"
+
+[rust]
+format = "(rust [$version]($style) )"
+style = "bold red"
+
+[golang]
+format = "(go [$version]($style) )"
+style = "bold cyan"
+
+[java]
+format = "(java [$version]($style) )"
+style = "bold red"
+
+[cmd_duration]
+format = "took [$duration]($style) "
+style = "bold yellow"
+
+[character]
+success_symbol = "[❯](bold green)"
+error_symbol = "[❯](bold red)"

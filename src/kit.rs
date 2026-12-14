@@ -315,14 +315,18 @@ pub fn cell(ui: &mut Ui, w: f32, text: RichText) -> Response {
     .inner
 }
 
-/// A clickable, left-aligned cell with a selected/hover background.
-pub fn select_cell(ui: &mut Ui, pal: &Palette, w: f32, text: RichText, selected: bool) -> Response {
-    let h = ui.spacing().interact_size.y;
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
-    let t = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
-    let bg = if selected { pal.surface0() } else { pal.surface0().gamma_multiply(0.6 * t) };
-    ui.painter().rect_filled(rect, radius(ui), bg);
-    let galley = egui::WidgetText::from(text).into_galley(ui, Some(egui::TextWrapMode::Truncate), w - 20.0, TextStyle::Monospace);
-    ui.painter().galley(egui::pos2(rect.left() + 10.0, rect.center().y - galley.size().y / 2.0), galley, pal.text());
-    resp.on_hover_cursor(CursorIcon::PointingHand)
+/// One line of a popup menu, also usable as a plain list of choices. True when picked.
+pub fn menu_item(ui: &mut Ui, pal: &Palette, icon: &str, label: &str, enabled: bool) -> bool {
+    let font = TextStyle::Button.resolve(ui.style());
+    let col = if enabled { pal.text() } else { pal.faint() };
+    let galley = ui.painter().layout_no_wrap(label.to_string(), font, col);
+    let w = (galley.size().x + 52.0).max(250.0);
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, ui.spacing().interact_size.y), if enabled { Sense::click() } else { Sense::hover() });
+    if enabled && (resp.hovered() || resp.has_focus()) {
+        ui.painter().rect_filled(rect, radius(ui), pal.surface0());
+    }
+    let tint = if enabled { pal.sub() } else { pal.faint() };
+    ui.painter().text(rect.left_center() + vec2(18.0, 0.0), Align2::CENTER_CENTER, icon, FontId::proportional(16.0), tint);
+    ui.painter().galley(egui::pos2(rect.left() + 36.0, rect.center().y - galley.size().y / 2.0), galley, col);
+    enabled && resp.on_hover_cursor(CursorIcon::PointingHand).clicked()
 }

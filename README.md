@@ -17,9 +17,13 @@ D:\Tools\tern\target\release\tern.exe env session daily staging   # switch env f
 
 Rebuild with `cargo build --release`. Run the tests with `cargo test`.
 
+Tern looks for a new release on GitHub when it starts and every hour after. When there is one, **Update Tern** appears at the foot of the sidebar with its notes; it installs only when you click, after checking the download against the checksum GitHub lists. Turn the check off under **Shell → Advanced → Updates**. Versions up to 0.3.0 can't update themselves, so replace those by hand once.
+
 To publish a release, commit your work and run `.\release.ps1 0.3.0`. It tests, builds, pushes and uploads `tern.exe` from this PC; there is no CI.
 
 ## First run
+
+On a new PC, Tern opens on **Setup**. It checks for Windows Terminal, PowerShell 7, Starship and a Nerd Font, installs what's missing with winget when you ask, then connects PowerShell and sets the font. You can skip any of it, and open it again from **Shell → Advanced**. With no Starship config yet, you start with a simple prompt that's already split into parts.
 
 Tern imports your existing profile (projects, sessions, `STARSHIP_DISTRO`, suggestion style) and copies your `starship.toml`. Your current `$PROFILE` is not touched.
 
@@ -47,9 +51,9 @@ To undo, copy the backup back over `$PROFILE`.
 
 - **Sessions:** launch a set of Windows Terminal tabs in one click. Each tab has a dot that is green only when its own server is running; if something else has the port, it says what. `ss <name>` does the same in a terminal.
 - **Projects:** `g <key>` targets, with git branch and stack. Open each one in a terminal tab, your editor or Explorer. Click one to change it.
-- **Envs:** named setups such as `local` and `staging`, with each project's variables for each one. See below.
+- **Envs:** named setups such as `local` and `staging`, with each project's variables for each one. Projects are on the left, the selected one's variables on the right. See below.
 - **Ports:** listening dev servers with the session they belong to. Stop one, or free a port by number.
-- **Prompt:** drag the parts of your prompt into order, hide the ones you don't want, and click one to set its colour, symbol and options. The preview above runs the real `starship` binary. Colours and the raw TOML have their own views.
+- **Prompt:** drag the parts of your prompt into order, hide the ones you don't want, and click one to set its colour, symbol, options and the words around it, such as the `via` before a branch. The preview above runs the real `starship` binary. Colours and the raw TOML have their own views.
 - **Shell:** four short sections. Commands (`g`, `ss`, `swenv`, `kill-port`, `act`, `predict`, `reload`, plus your own functions and aliases), Suggestions, Terminal, and Advanced for extra PowerShell and the generated profile.
 - **Appearance:** theme (neutral Graphite and Porcelain, or a Catppuccin flavour), accent (or any colour), spacing, size, corner roundness, fonts, animations, optional Windows 11 Mica, and any single theme colour.
 
@@ -57,9 +61,9 @@ To undo, copy the backup back over `$PROFILE`.
 
 Keep one set of variables per project per env, instead of commenting lines in and out.
 
-1. On **Envs**, add an env such as `local`. Click it for a project, then **Import current file** and save. Only active lines are imported.
-2. Add `staging`, use **Copy from local**, and change what differs.
-3. Pick an env on a session's card. Every project in the session switches at once. Launch applies it too. To pin one project to an env, edit the session and set it on that tab.
+1. On **Envs**, add `local` and `staging`. Pick a project, choose its env file as the starting point for `local`, and save. Only active lines are imported.
+2. On the `staging` tab, start from `local` and change what differs. Variables only the other env has are listed under the table.
+3. **Use staging** switches that one project. To switch several, pick an env on a session's card. Every project in the session switches at once. Launch applies it too. To pin one project to an env, edit the session and set it on that tab.
 
 In a terminal:
 
@@ -73,7 +77,15 @@ In a terminal:
 - **Which file:** an existing `.env.local`, otherwise `.env`. New Node projects get `.env.local`. You can set another name on the Projects page.
 - **Running servers:** Vite restarts by itself. For `uvicorn ... --reload`, Tern updates the modified time of the app module (such as `main.py`), because uvicorn doesn't watch `.env`. The file's contents don't change. Other servers need a manual restart.
 - **Changes made outside Tern:** Tern won't overwrite a file holding values it hasn't saved. You choose to save them or replace the file. **Restore previous file** brings back the last one it replaced.
-- **What encryption covers:** the vault uses Windows DPAPI, so it can't be read if it's copied to another PC or Windows account, and that includes you after a reinstall. It doesn't protect against programs running as you. The live env file in a project is plain text, because your apps have to read it, so keep it in `.gitignore`.
+- **What encryption covers:** the vault uses Windows DPAPI, so it can't be read if it's copied to another PC or Windows account, and that includes you after a reinstall. Export your envs to keep a copy that can. It doesn't protect against programs running as you. The live env file in a project is plain text, because your apps have to read it, so keep it in `.gitignore`.
+
+## Back up or move to another PC
+
+**Export** and **Import** are on the Envs page, under **Shell → Advanced**, and in Ctrl K. One `.tern` file holds any of: envs, projects and sessions, shell, appearance and prompt.
+
+- **With envs** the whole file is encrypted with a password you choose (Argon2id and XChaCha20-Poly1305), so unlike `vault.bin` it opens on any PC. Tern can't recover the password.
+- **Without envs** it is plain text. Your commands are in it, so check them for secrets before you share it.
+- **Importing** shows what's in the file first, and you choose the parts. Where both have the same thing, the file wins; anything only your Tern has stays. Projects are matched by key, then by folder, and keep their folder on this PC. You can undo it straight away, and the settings from before are kept in `~/.config/tern/backups/before-import.*`.
 
 ## Keys
 
@@ -82,7 +94,7 @@ In a terminal:
 | `Ctrl K` | Search: launch, open, switch env, free a port, go to a page |
 | `Ctrl 1`–`Ctrl 7` | Switch pages |
 | `Ctrl B` | Sidebar with names, or icons only |
-| `Ctrl S` | Save now (Tern also autosaves) |
+| `Ctrl S` | Save now (Tern also autosaves). On Envs, saves the variables you're editing |
 
 ## The logo
 

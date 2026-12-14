@@ -1,6 +1,7 @@
 //! Window chrome: one full-height sidebar and the page. The window has no title bar of its own;
 //! a thin strip across the top drags it and holds the caption buttons.
 
+use crate::update::Phase;
 use super::*;
 use eframe::egui::{Align2, CursorIcon, Rect, ResizeDirection, ViewportCommand};
 
@@ -182,11 +183,29 @@ impl App {
             if r.on_hover_text(detail).on_hover_cursor(CursorIcon::PointingHand).clicked() {
                 self.cfg.appearance.sidebar_open = !expanded;
             }
+            // Only while there's something to do, and it hasn't been skipped.
+            let todo = self.setup.status.todo();
+            if todo > 0 && (!self.cfg.setup_done || self.setup.open) {
+                if self.foot_item(ui, &pal, self.setup.open, ic::WRENCH, "Finish setup", &todo.to_string(), "Install and connect what's missing on this PC", open) {
+                    self.open_setup();
+                }
+            }
+            let up = self.update.updater.state();
+            if let Some(r) = &up.release {
+                let (label, note) = match up.phase {
+                    Phase::Installing(p) => ("Updating", format!("{p}%")),
+                    Phase::Ready => ("Restart to update", String::new()),
+                    _ => ("Update Tern", r.version.clone()),
+                };
+                if self.foot_item(ui, &pal, self.update.open, ic::ARROW_CIRCLE_UP, label, &note, "See what's new and install it", open) {
+                    self.open_update();
+                }
+            }
         });
     }
 
     fn nav_item(&mut self, ui: &mut Ui, pal: &Palette, p: Page, open: f32) {
-        let sel = self.page == p;
+        let sel = self.page == p && !self.setup.open && !self.update.open;
         let i = Page::ALL.iter().position(|x| *x == p).unwrap_or(0);
         let count = match p {
             Page::Ports => self.live.snap.lock().map(|s| s.listeners.len()).unwrap_or(0),
@@ -213,7 +232,21 @@ impl App {
         let tip = if open < 0.5 { format!("{}  (Ctrl {})", p.label(), i + 1) } else { format!("Ctrl {}", i + 1) };
         if r.on_hover_text(tip).on_hover_cursor(CursorIcon::PointingHand).clicked() {
             self.page = p;
+            self.close_overlay();
         }
+    }
+
+    /// Something waiting at the foot of the sidebar. True when clicked.
+    #[allow(clippy::too_many_arguments)]
+    fn foot_item(&self, ui: &mut Ui, pal: &Palette, sel: bool, icon: &str, label: &str, note: &str, tip: &str, open: f32) -> bool {
+        let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
+        let t = ui.ctx().animate_bool_with_time(r.id, r.hovered(), 0.1);
+        let fill = if sel { mix(pal.surface0(), pal.text(), 0.04) } else { mix(pal.crust(), pal.accent, 0.14 + 0.08 * t) };
+        ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
+        ui.painter().text(egui::pos2(rect.left() + 20.0, rect.center().y), Align2::CENTER_CENTER, icon, FontId::proportional(17.0), pal.accent);
+        ui.painter().text(egui::pos2(rect.left() + 40.0, rect.center().y), Align2::LEFT_CENTER, label, FontId::proportional(14.0), pal.text().gamma_multiply(open));
+        ui.painter().text(rect.right_center() - vec2(12.0, 0.0), Align2::RIGHT_CENTER, note, FontId::proportional(12.0), pal.sub().gamma_multiply(open * open));
+        r.on_hover_text(if open < 0.5 { format!("{label}. {tip}") } else { tip.into() }).on_hover_cursor(CursorIcon::PointingHand).clicked()
     }
 
     // ── Frame layout ──────────────────────────────────────────────────────────
@@ -252,17 +285,17 @@ impl App {
         ui.set_clip_rect(body);
 
         // Settings read best as one narrow column; tables and the prompt editor use the width.
-        let limit = if matches!(self.page, Page::Shell | Page::Appearance) { 720.0 } else { 1180.0 };
+        let limit = if self.overlay() || matches!(self.page, Page::Shell | Page::Appearance) { 720.0 } else { 1180.0 };
         let w = (body.width() - 64.0).min(limit);
         let pad = (body.width() - w) / 2.0;
 
-        // The prompt editor fills the height and scrolls inside, so its preview stays in view.
-        if self.page == Page::Prompt {
+        // The prompt and env editors fill the height and scroll inside, so their lists stay in view.
+        if !self.overlay() && matches!(self.page, Page::Prompt | Page::Envs) {
             let r = Rect::from_min_size(body.min + vec2(pad, 4.0), vec2(w, body.height() - 24.0));
-            let mut inner = ui.new_child(egui::UiBuilder::new().id_salt("prompt").max_rect(r));
-            return crate::pages::prompt(self, &mut inner);
+            let mut inner = ui.new_child(egui::UiBuilder::new().id_salt(self.page.key()).max_rect(r));
+            return if self.page == Page::Prompt { crate::pages::prompt(self, &mut inner) } else { crate::pages::envs(self, &mut inner) };
         }
-        let out = egui::ScrollArea::vertical().id_salt(self.page.key()).auto_shrink([false, false]).show(ui, |ui| {
+        let out = egui::ScrollArea::vertical().id_salt(if self.transfer.is_some() { "transfer" } else if self.setup.open { "setup" } else if self.update.open { "update" } else { self.page.key() }).auto_shrink([false, false]).show(ui, |ui| {
             ui.add_space(4.0);
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
@@ -272,13 +305,15 @@ impl App {
                     ui.set_max_width(w);
                     ui.set_min_width(w);
                     match self.page {
+                        _ if self.transfer.is_some() => crate::pages::transfer(self, ui),
+                        _ if self.setup.open => crate::pages::setup(self, ui),
+                        _ if self.update.open => crate::pages::update(self, ui),
                         Page::Sessions => crate::pages::sessions(self, ui),
                         Page::Projects => crate::pages::projects(self, ui),
                         Page::Ports => crate::pages::ports(self, ui),
-                        Page::Prompt => {}
                         Page::Shell => crate::pages::shell(self, ui),
                         Page::Appearance => crate::pages::appearance(self, ui),
-                        Page::Envs => crate::pages::envs(self, ui),
+                        Page::Prompt | Page::Envs => {}
                     }
                     ui.add_space(28.0);
                 });
@@ -321,6 +356,8 @@ impl eframe::App for App {
             self.preview_project = self.cfg.projects.first().map(|p| p.key.clone()).unwrap_or_default();
         }
 
+        self.tick_setup(&ctx);
+        self.tick_update(&ctx);
         self.chrome(ui);
 
         self.palette_ui(&ctx);

@@ -14,6 +14,9 @@ pub const KNOWN_MODULES: &[&str] = &[
 
 pub const DEFAULT_FORMAT: &str = "$all";
 
+/// The prompt a new PC starts with. It uses no icons, so it looks right in any font.
+pub const STARTER: &str = include_str!("../assets/starter-prompt.toml");
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Token {
     Module(String),
@@ -96,6 +99,14 @@ impl Prompt {
     }
     pub fn tokens(&self) -> Vec<Token> {
         parse_format(&self.format())
+    }
+    /// Everything in one `$all`, which leaves nothing to arrange.
+    pub fn is_one_block(&self) -> bool {
+        self.tokens().iter().all(|t| matches!(t, Token::Module(m) if m == "all"))
+    }
+    /// Replace `$all` with separate parts. Settings for each part are kept.
+    pub fn split_block(&mut self) {
+        self.set_tokens(&Prompt::from_str(STARTER).tokens());
     }
     pub fn set_tokens(&mut self, t: &[Token]) {
         let s = join_format(t);
@@ -405,6 +416,17 @@ mod tests {
         assert!(!p.enabled("time") && !p.text().contains("disabled"));
         p.set_enabled("directory", false);
         assert!(!p.enabled("directory"));
+    }
+
+    #[test]
+    fn the_starter_prompt_is_in_parts() {
+        let p = Prompt::from_str(STARTER);
+        assert!(p.parse_error.is_none() && !p.is_one_block() && p.tokens().len() > 5);
+        assert!(STARTER.chars().all(|c| !('\u{e000}'..='\u{f8ff}').contains(&c)), "no icons");
+        let mut mine = Prompt::from_str("[directory]\nstyle = 'red'\n");
+        assert!(mine.is_one_block());
+        mine.split_block();
+        assert!(mine.tokens() == p.tokens() && mine.text().contains("style = 'red'"));
     }
 
     #[test]
