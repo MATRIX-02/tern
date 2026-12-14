@@ -68,12 +68,6 @@ pub fn envs(app: &mut App, ui: &mut Ui) {
             app.env_rename = None;
             app.confirm_delete = None;
         }
-        if kit::button(ui, &pal, Kind::Ghost, None, "Export").on_hover_text("Save envs and settings to one file").clicked() {
-            app.start_export();
-        }
-        if kit::button(ui, &pal, Kind::Ghost, None, "Import").on_hover_text("Open a file exported from Tern").clicked() {
-            app.start_import();
-        }
     });
 
     if let Some(e) = app.vault_error.clone() {

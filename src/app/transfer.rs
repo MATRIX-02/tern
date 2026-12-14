@@ -43,6 +43,8 @@ impl App {
     pub fn start_export(&mut self) {
         if !self.env_changes_pending() {
             let parts = Parts { envs: self.vault_error.is_none() && self.vault.projects.values().any(|s| !s.is_empty()), ..Parts::ALL };
+            self.close_overlay();
+            self.page = super::Page::Backup;
             self.transfer = Some(Transfer::Export { parts, password: String::new(), again: String::new(), show: false });
         }
     }
@@ -74,6 +76,8 @@ impl App {
     }
 
     pub fn open_import(&mut self, file: PathBuf) {
+        self.close_overlay();
+        self.page = super::Page::Backup;
         let opened = std::fs::read(&file).map_err(anyhow::Error::from).and_then(|b| {
             let text = String::from_utf8_lossy(&b).into_owned();
             transfer::open(&text).map(|o| (o, text))

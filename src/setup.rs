@@ -57,6 +57,8 @@ impl Tool {
 
 #[derive(Clone, PartialEq, Default, Debug)]
 pub struct Status {
+    /// Windows' build number, such as 26100.
+    pub windows: u32,
     pub missing: Vec<Tool>,
     pub winget: bool,
     /// File stem of the Nerd Font to use.
@@ -71,9 +73,17 @@ impl Status {
         !self.missing.contains(&t)
     }
 
-    /// How many steps are left.
+    /// Windows 10 version 2004, the oldest that Windows Terminal runs on.
+    pub fn windows_ok(&self) -> bool {
+        self.windows >= 19041
+    }
+
+    /// Windows, the tools, the profile and the terminal's font.
+    pub const TOTAL: usize = Tool::ALL.len() + 3;
+
+    /// How many requirements aren't met.
     pub fn todo(&self) -> usize {
-        self.missing.len() + usize::from(!self.terminal_font) + usize::from(!self.connected)
+        usize::from(!self.windows_ok()) + self.missing.len() + usize::from(!self.terminal_font) + usize::from(!self.connected)
     }
 }
 
@@ -85,7 +95,8 @@ pub fn check(fonts: &BTreeMap<String, PathBuf>, connected: bool) -> Status {
         Tool::Starship => find("starship").is_none(),
         Tool::Font => font.is_none(),
     });
-    Status { missing: missing.collect(), winget: find("winget").is_some(), terminal_font: terminal_has_nerd_font(), font, connected }
+    let windows = sysinfo::System::kernel_version().ok().and_then(|v| v.rsplit('.').find_map(|n| n.parse().ok().filter(|n| *n > 1000))).unwrap_or(0);
+    Status { windows, missing: missing.collect(), winget: find("winget").is_some(), terminal_font: terminal_has_nerd_font(), font, connected }
 }
 
 /// Where a command would run from, as Windows resolves it.
@@ -319,6 +330,16 @@ mod tests {
     fn finds_programs_the_way_windows_does() {
         assert!(find("cmd").is_some() && find("cmd.exe").is_some() && find(r"C:\Windows\System32\cmd.exe").is_some());
         assert!(find("tern-no-such-program").is_none() && find(r"C:\nope\cmd.exe").is_none());
+    }
+
+    #[test]
+    fn counts_what_is_missing() {
+        let all = Status { windows: 26100, terminal_font: true, connected: true, ..Default::default() };
+        assert_eq!(all.todo(), 0);
+        assert_eq!(Status { windows: 18363, ..all.clone() }.todo(), 1);
+        let none = Status { missing: Tool::ALL.to_vec(), ..Default::default() };
+        assert_eq!(none.todo(), Status::TOTAL);
+        assert!(check(&BTreeMap::new(), false).windows >= 10240, "reads this PC's build");
     }
 
     #[test]

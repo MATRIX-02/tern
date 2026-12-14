@@ -17,13 +17,13 @@ D:\Tools\tern\target\release\tern.exe env session daily staging   # switch env f
 
 Rebuild with `cargo build --release`. Run the tests with `cargo test`.
 
-Tern looks for a new release on GitHub when it starts and every hour after. When there is one, **Update Tern** appears at the foot of the sidebar with its notes; it installs only when you click, after checking the download against the checksum GitHub lists. Turn the check off under **Shell → Advanced → Updates**. Versions up to 0.3.0 can't update themselves, so replace those by hand once.
+Tern looks for a new release on GitHub when it starts and every hour after. When there is one, **Update Tern** appears at the foot of the sidebar with its notes; it installs only when you click, after checking the download against the checksum GitHub lists. Turn the check off under **About**. Versions up to 0.3.0 can't update themselves, so replace those by hand once.
 
 To publish a release, commit your work and run `.\release.ps1 0.3.0`. It tests, builds, pushes and uploads `tern.exe` from this PC; there is no CI.
 
 ## First run
 
-On a new PC, Tern opens on **Setup**. It checks for Windows Terminal, PowerShell 7, Starship and a Nerd Font, installs what's missing with winget when you ask, then connects PowerShell and sets the font. You can skip any of it, and open it again from **Shell → Advanced**. With no Starship config yet, you start with a simple prompt that's already split into parts.
+On a new PC, Tern opens on **Requirements**. It checks for Windows Terminal, PowerShell 7, Starship and a Nerd Font, installs what's missing with winget when you ask, then connects PowerShell and sets the font. You can skip any of it, and come back to it from the foot of the sidebar, which shows what's met and what's missing. With no Starship config yet, you start with a simple prompt that's already split into parts.
 
 Tern imports your existing profile (projects, sessions, `STARSHIP_DISTRO`, suggestion style) and copies your `starship.toml`. Your current `$PROFILE` is not touched.
 
@@ -81,7 +81,7 @@ In a terminal:
 
 ## Back up or move to another PC
 
-**Export** and **Import** are on the Envs page, under **Shell → Advanced**, and in Ctrl K. One `.tern` file holds any of: envs, projects and sessions, shell, appearance and prompt.
+Use the **Backup** page, or Ctrl K. One `.tern` file holds all of Tern: sessions and projects, envs, prompt, shell and appearance. You can leave out any part.
 
 - **With envs** the whole file is encrypted with a password you choose (Argon2id and XChaCha20-Poly1305), so unlike `vault.bin` it opens on any PC. Tern can't recover the password.
 - **Without envs** it is plain text. Your commands are in it, so check them for secrets before you share it.
@@ -92,7 +92,7 @@ In a terminal:
 | | |
 | --- | --- |
 | `Ctrl K` | Search: launch, open, switch env, free a port, go to a page |
-| `Ctrl 1`–`Ctrl 7` | Switch pages |
+| `Ctrl 1`–`Ctrl 9` | Switch pages |
 | `Ctrl B` | Sidebar with names, or icons only |
 | `Ctrl S` | Save now (Tern also autosaves). On Envs, saves the variables you're editing |
 

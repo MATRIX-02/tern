@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
+pub const REPO: &str = "https://github.com/MATRIX-02/tern";
 pub const RELEASES: &str = "https://github.com/MATRIX-02/tern/releases";
 const LATEST: &str = "https://api.github.com/repos/MATRIX-02/tern/releases/latest";
 const FILE: &str = "tern.exe";

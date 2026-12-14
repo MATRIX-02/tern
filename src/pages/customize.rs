@@ -8,7 +8,6 @@ use crate::config::{Alias, Command, Density};
 use crate::generate;
 use crate::kit::{self, Kind};
 use crate::setup::Tool;
-use crate::update::{CURRENT, Phase};
 use crate::theme::{self, Flavour, Palette, color_to_hex, hex_to_color, mix};
 use eframe::egui::{self, Align, Color32, CornerRadius, Layout, RichText, Sense, TextStyle, Ui, vec2};
 use egui_phosphor::regular as ic;
@@ -504,45 +503,6 @@ fn shell_terminal(app: &mut App, ui: &mut Ui, pal: &Palette) {
 }
 
 fn shell_advanced(app: &mut App, ui: &mut Ui, pal: &Palette) {
-    kit::group(ui, pal, "This PC", "", |_| {}, |ui| {
-        kit::row(ui, pal, "Setup", "Install and connect what Tern uses", |ui| {
-            if kit::button(ui, pal, Kind::Secondary, None, "Open").clicked() {
-                app.open_setup();
-            }
-        });
-        kit::row(ui, pal, "Settings and envs in one file", "Pick what goes in. Env values are encrypted with a password", |ui| {
-            if kit::button(ui, pal, Kind::Secondary, None, "Export").clicked() {
-                app.start_export();
-            }
-            if kit::button(ui, pal, Kind::Secondary, None, "Import").clicked() {
-                app.start_import();
-            }
-        });
-    });
-    kit::group(ui, pal, "Updates", "", |_| {}, |ui| {
-        let up = app.update.updater.state();
-        let about = match (&up.phase, &up.release, &up.error) {
-            (Phase::Checking, ..) => "Checking".to_string(),
-            (_, Some(r), _) => format!("{} is out", r.version),
-            (_, _, Some(e)) => e.clone(),
-            _ if up.checked => "This is the latest version".into(),
-            _ => String::new(),
-        };
-        kit::row(ui, pal, &format!("Tern {CURRENT}"), &about, |ui| {
-            if up.release.is_some() {
-                if kit::button(ui, pal, Kind::Secondary, None, "See what's new").clicked() {
-                    app.open_update();
-                }
-            } else {
-                ui.add_enabled_ui(up.phase == Phase::Idle, |ui| {
-                    if kit::button(ui, pal, Kind::Secondary, None, "Check now").clicked() {
-                        app.check_for_update(ui.ctx(), false);
-                    }
-                });
-            }
-        });
-        kit::switch_row(ui, pal, &mut app.cfg.check_updates, "Look for updates", "Asks GitHub every hour while Tern is open. Nothing installs until you say so");
-    });
     kit::group(ui, pal, "Extra PowerShell", "Runs as written, just before the prompt starts.", |_| {}, |ui| {
         ui.add_space(10.0);
         ui.add(egui::TextEdit::multiline(&mut app.cfg.shell.extra).code_editor().desired_rows(8).desired_width(f32::INFINITY).margin(vec2(10.0, 8.0)));
@@ -651,7 +611,7 @@ pub fn appearance(app: &mut App, ui: &mut Ui) {
         });
         kit::row(ui, &pal, "Open on", "The page you see when Tern starts", |ui| {
             egui::ComboBox::from_id_salt("start").width(160.0).selected_text(Page::from_key(&a.start_page).label()).show_ui(ui, |ui| {
-                for p in Page::ORDER {
+                for p in Page::ORDER.into_iter().filter(|p| !matches!(p, Page::Backup | Page::About)) {
                     ui.selectable_value(&mut a.start_page, p.key().to_string(), p.label());
                 }
             });

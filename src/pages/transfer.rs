@@ -133,20 +133,20 @@ fn password_row(ui: &mut Ui, pal: &Palette, title: &str, help: &str, text: &mut 
 
 fn export(app: &App, ui: &mut Ui, pal: &Palette, parts: &mut Parts, password: &mut String, again: &mut String, show: &mut bool) -> Option<Do> {
     let mut act = None;
-    header(ui, pal, "Export", "One file to keep as a backup or open in Tern on another PC.", &mut act);
+    header(ui, pal, "Export all of Tern", "One file to keep as a backup or open in Tern on another PC.", &mut act);
     let c = &app.cfg;
     let sets: Vec<_> = app.vault.projects.values().filter(|s| !s.is_empty()).collect();
     let values: usize = sets.iter().flat_map(|s| s.values()).map(Vec::len).sum();
     kit::group(ui, pal, "What to include", "", |_| {}, |ui| {
+        kit::switch_row(ui, pal, &mut parts.projects, "Projects and sessions", &format!("{} and {}", count(c.projects.len(), "project"), count(c.sessions.len(), "session")));
         if app.vault_error.is_some() || values == 0 {
             kit::row(ui, pal, "Envs", if values == 0 && app.vault_error.is_none() { "No values saved yet" } else { "The env vault couldn't be opened" }, |_| {});
         } else {
             kit::switch_row(ui, pal, &mut parts.envs, "Envs", &format!("{} in {}. Encrypted", count(values, "value"), count(sets.len(), "project")));
         }
-        kit::switch_row(ui, pal, &mut parts.projects, "Projects and sessions", &format!("{} and {}", count(c.projects.len(), "project"), count(c.sessions.len(), "session")));
-        kit::switch_row(ui, pal, &mut parts.shell, "Shell", &format!("Suggestions, terminal, {} and {}", count(c.commands.len(), "command"), if c.aliases.len() == 1 { "1 alias".into() } else { format!("{} aliases", c.aliases.len()) }));
-        kit::switch_row(ui, pal, &mut parts.appearance, "Appearance", "Theme, fonts and spacing");
         kit::switch_row(ui, pal, &mut parts.prompt, "Prompt", "Your starship.toml");
+        kit::switch_row(ui, pal, &mut parts.shell, "Shell", &format!("Suggestions, terminal, updates, {} and {}", count(c.commands.len(), "command"), if c.aliases.len() == 1 { "1 alias".into() } else { format!("{} aliases", c.aliases.len()) }));
+        kit::switch_row(ui, pal, &mut parts.appearance, "Appearance", "Theme, fonts and spacing");
     });
 
     let mut ready = parts.any();
@@ -181,6 +181,11 @@ fn review(app: &App, ui: &mut Ui, pal: &Palette, file: &str, b: &Bundle, parts: 
     let unknown = b.unknown_projects(&app.cfg);
     let mut has_commands = false;
     kit::group(ui, pal, "What to import", help, |_| {}, |ui| {
+        if let Some(w) = &b.work {
+            has_commands |= w.sessions.iter().any(|s| s.tabs.iter().any(|t| !t.command.trim().is_empty()));
+            let text = format!("{} and {}. Projects you have keep their folder", count(w.projects.len(), "project"), count(w.sessions.len(), "session"));
+            kit::switch_row(ui, pal, &mut parts.projects, "Projects and sessions", &text);
+        }
         if let Some(envs) = &b.envs {
             let values: usize = envs.iter().flat_map(|e| e.sets.values()).map(Vec::len).sum();
             let text = format!("{} in {}: {}", count(values, "value"), count(envs.len(), "project"), b.env_names.join(", "));
@@ -190,21 +195,16 @@ fn review(app: &App, ui: &mut Ui, pal: &Palette, file: &str, b: &Bundle, parts: 
                 kit::switch_row(ui, pal, &mut parts.envs, "Envs", &text);
             }
         }
-        if let Some(w) = &b.work {
-            has_commands |= w.sessions.iter().any(|s| s.tabs.iter().any(|t| !t.command.trim().is_empty()));
-            let text = format!("{} and {}. Projects you have keep their folder", count(w.projects.len(), "project"), count(w.sessions.len(), "session"));
-            kit::switch_row(ui, pal, &mut parts.projects, "Projects and sessions", &text);
-        }
-        if let Some(s) = &b.shell {
-            has_commands = true;
-            kit::switch_row(ui, pal, &mut parts.shell, "Shell", &format!("Suggestions, terminal and {}. Replaces your options", count(s.commands.len(), "command")));
-        }
-        if b.appearance.is_some() {
-            kit::switch_row(ui, pal, &mut parts.appearance, "Appearance", "Replaces your theme, fonts and spacing");
-        }
         if b.prompt.is_some() {
             has_commands = true;
             kit::switch_row(ui, pal, &mut parts.prompt, "Prompt", "Replaces your starship.toml");
+        }
+        if let Some(s) = &b.shell {
+            has_commands = true;
+            kit::switch_row(ui, pal, &mut parts.shell, "Shell", &format!("Suggestions, terminal, updates and {}. Replaces your options", count(s.commands.len(), "command")));
+        }
+        if b.appearance.is_some() {
+            kit::switch_row(ui, pal, &mut parts.appearance, "Appearance", "Replaces your theme, fonts and spacing");
         }
     });
     if !unknown.is_empty() && parts.envs && !(parts.projects && b.work.is_some()) {

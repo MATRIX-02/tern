@@ -33,12 +33,14 @@ pub enum Page {
     Shell,
     Appearance,
     Envs,
+    Backup,
+    About,
 }
 impl Page {
-    /// In Ctrl 1-7 order. Envs is last so the older shortcuts keep their numbers.
-    pub const ALL: [Page; 7] = [Page::Sessions, Page::Projects, Page::Ports, Page::Prompt, Page::Shell, Page::Appearance, Page::Envs];
+    /// In Ctrl 1-9 order. Newer pages go last so the older shortcuts keep their numbers.
+    pub const ALL: [Page; 9] = [Page::Sessions, Page::Projects, Page::Ports, Page::Prompt, Page::Shell, Page::Appearance, Page::Envs, Page::Backup, Page::About];
     /// In sidebar order: what you use daily, then what you set up once.
-    pub const ORDER: [Page; 7] = [Page::Sessions, Page::Projects, Page::Envs, Page::Ports, Page::Prompt, Page::Shell, Page::Appearance];
+    pub const ORDER: [Page; 9] = [Page::Sessions, Page::Projects, Page::Envs, Page::Ports, Page::Prompt, Page::Shell, Page::Appearance, Page::Backup, Page::About];
     pub fn label(self) -> &'static str {
         match self {
             Page::Sessions => "Sessions",
@@ -48,6 +50,8 @@ impl Page {
             Page::Shell => "Shell",
             Page::Appearance => "Appearance",
             Page::Envs => "Envs",
+            Page::Backup => "Backup",
+            Page::About => "About",
         }
     }
     pub fn icon(self) -> &'static str {
@@ -59,6 +63,8 @@ impl Page {
             Page::Shell => ic::GEAR,
             Page::Appearance => ic::PAINT_BRUSH,
             Page::Envs => ic::KEY,
+            Page::Backup => ic::ARCHIVE,
+            Page::About => ic::INFO,
         }
     }
     pub fn key(self) -> &'static str {
@@ -70,6 +76,8 @@ impl Page {
             Page::Shell => "shell",
             Page::Appearance => "appearance",
             Page::Envs => "envs",
+            Page::Backup => "backup",
+            Page::About => "about",
         }
     }
     pub fn from_key(k: &str) -> Page {
@@ -141,7 +149,7 @@ pub struct App {
     dirty_since: Option<Instant>,
     pub saved_at: Option<Instant>,
     pub save_error: Option<String>,
-    logo: Option<egui::TextureHandle>,
+    pub logo: Option<egui::TextureHandle>,
     backdrop: Option<(bool, bool)>,
     palette_open: bool,
     palette_query: String,
@@ -325,6 +333,8 @@ impl App {
             app.cfg.appearance.prompt_font = f;
         }
         app.setup.open = first_run && app.setup.status.todo() > 0;
+        // Someone already using Tern with everything in place doesn't need walking through it.
+        app.cfg.setup_done |= app.setup.status.todo() == 0;
         app.apply_look(&cc.egui_ctx);
         if let Some(m) = args.iter().position(|a| a == "--select").and_then(|i| args.get(i + 1)) {
             app.sel_module = Some(m.clone());
@@ -571,9 +581,9 @@ impl App {
             v.push((format!("Free port {}", l.port), format!("stop {} ({})", l.process, l.pid), ic::PROHIBIT, Action::Kill(l.pid, l.port)));
         }
         drop(snap);
-        v.push(("Export settings and envs".into(), String::new(), ic::EXPORT, Action::Export));
-        v.push(("Import settings and envs".into(), String::new(), ic::DOWNLOAD_SIMPLE, Action::Import));
-        v.push(("Set up this PC".into(), String::new(), ic::WRENCH, Action::Setup));
+        v.push(("Export all of Tern".into(), String::new(), ic::EXPORT, Action::Export));
+        v.push(("Import a Tern file".into(), String::new(), ic::DOWNLOAD_SIMPLE, Action::Import));
+        v.push(("Go to Requirements".into(), "set up this PC".into(), ic::LIST_CHECKS, Action::Setup));
         for p in Page::ORDER {
             v.push((format!("Go to {}", p.label()), String::new(), p.icon(), Action::Go(p)));
         }
@@ -700,7 +710,7 @@ impl App {
     fn shortcuts(&mut self, ctx: &egui::Context) {
         let (pal_key, save, num) = ctx.input(|i| {
             let cmd = i.modifiers.command;
-            let num = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7].iter().position(|k| cmd && i.key_pressed(*k));
+            let num = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9].iter().position(|k| cmd && i.key_pressed(*k));
             (cmd && i.key_pressed(Key::K), cmd && i.key_pressed(Key::S), num)
         });
         if pal_key {

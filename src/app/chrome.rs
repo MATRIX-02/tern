@@ -11,7 +11,7 @@ const SIDEBAR_W: f32 = 216.0;
 const RAIL_W: f32 = 60.0;
 
 const WORKSPACE: [Page; 4] = [Page::Sessions, Page::Projects, Page::Envs, Page::Ports];
-const CUSTOMIZE: [Page; 3] = [Page::Prompt, Page::Shell, Page::Appearance];
+const CUSTOMIZE: [Page; 4] = [Page::Prompt, Page::Shell, Page::Appearance, Page::Backup];
 
 impl App {
     fn maximized(ctx: &egui::Context) -> bool {
@@ -183,12 +183,12 @@ impl App {
             if r.on_hover_text(detail).on_hover_cursor(CursorIcon::PointingHand).clicked() {
                 self.cfg.appearance.sidebar_open = !expanded;
             }
-            // Only while there's something to do, and it hasn't been skipped.
+            self.nav_item(ui, &pal, Page::About, open);
+            // It stands out while something is missing, until that's been skipped.
             let todo = self.setup.status.todo();
-            if todo > 0 && (!self.cfg.setup_done || self.setup.open) {
-                if self.foot_item(ui, &pal, self.setup.open, ic::WRENCH, "Finish setup", &todo.to_string(), "Install and connect what's missing on this PC", open) {
-                    self.open_setup();
-                }
+            let (note, tip) = if todo == 0 { (ic::CHECK.to_string(), "Everything Tern needs is here") } else { (format!("{}/{}", crate::setup::Status::TOTAL - todo, crate::setup::Status::TOTAL), "Install and connect what's missing on this PC") };
+            if self.foot_item(ui, &pal, self.setup.open, todo > 0 && !self.cfg.setup_done, ic::LIST_CHECKS, "Requirements", &note, tip, open) {
+                self.open_setup();
             }
             let up = self.update.updater.state();
             if let Some(r) = &up.release {
@@ -197,7 +197,7 @@ impl App {
                     Phase::Ready => ("Restart to update", String::new()),
                     _ => ("Update Tern", r.version.clone()),
                 };
-                if self.foot_item(ui, &pal, self.update.open, ic::ARROW_CIRCLE_UP, label, &note, "See what's new and install it", open) {
+                if self.foot_item(ui, &pal, self.update.open, true, ic::ARROW_CIRCLE_UP, label, &note, "See what's new and install it", open) {
                     self.open_update();
                 }
             }
@@ -236,15 +236,22 @@ impl App {
         }
     }
 
-    /// Something waiting at the foot of the sidebar. True when clicked.
+    /// An entry at the foot of the sidebar that isn't a page. `loud` ones are waiting for the user. True when clicked.
     #[allow(clippy::too_many_arguments)]
-    fn foot_item(&self, ui: &mut Ui, pal: &Palette, sel: bool, icon: &str, label: &str, note: &str, tip: &str, open: f32) -> bool {
+    fn foot_item(&self, ui: &mut Ui, pal: &Palette, sel: bool, loud: bool, icon: &str, label: &str, note: &str, tip: &str, open: f32) -> bool {
         let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
         let t = ui.ctx().animate_bool_with_time(r.id, r.hovered(), 0.1);
-        let fill = if sel { mix(pal.surface0(), pal.text(), 0.04) } else { mix(pal.crust(), pal.accent, 0.14 + 0.08 * t) };
+        let fill = match (sel, loud) {
+            (true, _) => mix(pal.surface0(), pal.text(), 0.04),
+            (_, true) => mix(pal.crust(), pal.accent, 0.14 + 0.08 * t),
+            _ => pal.surface0().gamma_multiply(0.6 * t),
+        };
+        let quiet = mix(pal.sub(), pal.text(), t);
+        let (tint, fg) = (if sel || loud { pal.accent } else { quiet }, if sel || loud { pal.text() } else { quiet });
+        let font = FontId::new(14.0, if sel { FontFamily::Name("semibold".into()) } else { FontFamily::Proportional });
         ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
-        ui.painter().text(egui::pos2(rect.left() + 20.0, rect.center().y), Align2::CENTER_CENTER, icon, FontId::proportional(17.0), pal.accent);
-        ui.painter().text(egui::pos2(rect.left() + 40.0, rect.center().y), Align2::LEFT_CENTER, label, FontId::proportional(14.0), pal.text().gamma_multiply(open));
+        ui.painter().text(egui::pos2(rect.left() + 20.0, rect.center().y), Align2::CENTER_CENTER, icon, FontId::proportional(18.0), tint);
+        ui.painter().text(egui::pos2(rect.left() + 40.0, rect.center().y), Align2::LEFT_CENTER, label, font, fg.gamma_multiply(open));
         ui.painter().text(rect.right_center() - vec2(12.0, 0.0), Align2::RIGHT_CENTER, note, FontId::proportional(12.0), pal.sub().gamma_multiply(open * open));
         r.on_hover_text(if open < 0.5 { format!("{label}. {tip}") } else { tip.into() }).on_hover_cursor(CursorIcon::PointingHand).clicked()
     }
@@ -285,7 +292,7 @@ impl App {
         ui.set_clip_rect(body);
 
         // Settings read best as one narrow column; tables and the prompt editor use the width.
-        let limit = if self.overlay() || matches!(self.page, Page::Shell | Page::Appearance) { 720.0 } else { 1180.0 };
+        let limit = if self.overlay() || matches!(self.page, Page::Shell | Page::Appearance | Page::Backup | Page::About) { 720.0 } else { 1180.0 };
         let w = (body.width() - 64.0).min(limit);
         let pad = (body.width() - w) / 2.0;
 
@@ -313,6 +320,8 @@ impl App {
                         Page::Ports => crate::pages::ports(self, ui),
                         Page::Shell => crate::pages::shell(self, ui),
                         Page::Appearance => crate::pages::appearance(self, ui),
+                        Page::Backup => crate::pages::backup(self, ui),
+                        Page::About => crate::pages::about(self, ui),
                         Page::Prompt | Page::Envs => {}
                     }
                     ui.add_space(28.0);

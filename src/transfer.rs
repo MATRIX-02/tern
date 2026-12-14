@@ -58,6 +58,8 @@ pub struct ShellPart {
     pub terminal: Terminal,
     pub commands: Vec<Command>,
     pub aliases: Vec<Alias>,
+    /// Missing from files made before 0.4.1.
+    pub check_updates: Option<bool>,
 }
 
 /// One project's envs. The project is named by key and folder, since ids mean nothing elsewhere.
@@ -162,8 +164,11 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
 // ── Collecting ────────────────────────────────────────────────────────────────
 
 pub fn collect(cfg: &Config, vault: &Vault, prompt: &str, parts: Parts) -> Bundle {
+    // Named one by one, so a new setting can't be left out without deciding to.
+    // Whether Setup is done is about this PC, not a preference.
+    let Config { appearance, terminal, shell, projects, sessions, commands, aliases, envs: names, setup_done: _, check_updates } = cfg;
     let envs = || {
-        cfg.projects
+        projects
             .iter()
             .filter_map(|p| Some((p, vault.sets(&p.id)?)))
             .filter(|(_, sets)| !sets.is_empty())
@@ -172,16 +177,17 @@ pub fn collect(cfg: &Config, vault: &Vault, prompt: &str, parts: Parts) -> Bundl
     };
     Bundle {
         // Sessions name envs too, so the names go along with either.
-        env_names: if parts.envs || parts.projects { cfg.envs.clone() } else { vec![] },
+        env_names: if parts.envs || parts.projects { names.clone() } else { vec![] },
         prompt: parts.prompt.then(|| prompt.to_string()),
-        appearance: parts.appearance.then(|| cfg.appearance.clone()),
+        appearance: parts.appearance.then(|| appearance.clone()),
         shell: parts.shell.then(|| ShellPart {
-            options: cfg.shell.clone(),
-            terminal: cfg.terminal.clone(),
-            commands: cfg.commands.clone(),
-            aliases: cfg.aliases.clone(),
+            options: shell.clone(),
+            terminal: terminal.clone(),
+            commands: commands.clone(),
+            aliases: aliases.clone(),
+            check_updates: Some(*check_updates),
         }),
-        work: parts.projects.then(|| Work { projects: cfg.projects.clone(), sessions: cfg.sessions.clone() }),
+        work: parts.projects.then(|| Work { projects: projects.clone(), sessions: sessions.clone() }),
         envs: parts.envs.then(envs),
     }
 }
@@ -287,6 +293,7 @@ pub fn apply(b: &Bundle, parts: Parts, cfg: &mut Config, vault: &mut Vault, prom
 
     if let Some(s) = b.shell.as_ref().filter(|_| parts.shell) {
         (cfg.shell, cfg.terminal) = (s.options.clone(), s.terminal.clone());
+        cfg.check_updates = s.check_updates.unwrap_or(cfg.check_updates);
         s.commands.iter().for_each(|c| put(&mut cfg.commands, c.clone(), |c| &c.name));
         s.aliases.iter().for_each(|a| put(&mut cfg.aliases, a.clone(), |a| &a.name));
     }
@@ -363,6 +370,30 @@ mod tests {
         let out = apply(&back, Parts::ALL, &mut c, &mut v, &mut p).unwrap();
         assert!(c == cfg && v == vault && p.text() == prompt.text());
         assert!(out.values == 2 && out.new_projects == 1 && out.skipped.is_empty() && out.no_folder == ["api"]);
+    }
+
+    #[test]
+    fn every_setting_travels() {
+        let (mut cfg, vault, prompt) = here();
+        cfg.appearance.accent = "teal".into();
+        cfg.appearance.overrides.insert("base".into(), "#101010".into());
+        (cfg.appearance.scale, cfg.appearance.start_page, cfg.appearance.sidebar_open) = (1.2, "ports".into(), false);
+        (cfg.terminal.editor, cfg.terminal.window) = ("zed".into(), "new".into());
+        (cfg.shell.extra, cfg.shell.max_history, cfg.shell.builtin_act) = ("Set-Alias x y".into(), 5, false);
+        cfg.commands.push(Command { name: "hi".into(), body: "echo hi".into(), ..Default::default() });
+        cfg.aliases.push(Alias { name: "gs".into(), ..Default::default() });
+        cfg.check_updates = false;
+        let text = write(&collect(&cfg, &vault, &prompt.text(), Parts::ALL), "correct horse").unwrap();
+        let b = unlock(&text, "correct horse").unwrap();
+        let (mut c, mut v, mut p) = (Config::default(), Vault::default(), Prompt::from_str(""));
+        apply(&b, Parts::ALL, &mut c, &mut v, &mut p).unwrap();
+        assert!(c == cfg && v == vault && p.text() == prompt.text());
+
+        // A file from 0.4.0 doesn't say, so this Tern's choice stays.
+        let mut old = b.clone();
+        old.shell.as_mut().unwrap().check_updates = None;
+        apply(&old, Parts::ALL, &mut c, &mut v, &mut p).unwrap();
+        assert!(!c.check_updates);
     }
 
     #[test]

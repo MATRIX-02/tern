@@ -64,7 +64,7 @@ impl App {
             let failed = Tool::ALL.iter().any(|t| matches!(self.setup.installer.job(*t), Some(setup::Job::Failed(_))));
             // With Setup open, the reason is already on the page.
             if failed && !self.setup.open {
-                self.toast(ToastKind::Err, "Something didn't install. Setup shows why.");
+                self.toast(ToastKind::Err, "Something didn't install. Requirements shows why.");
             } else if !failed {
                 self.toast(ToastKind::Ok, "Installed and ready to use.");
             }

@@ -1,9 +1,13 @@
+mod about;
+mod backup;
 mod customize;
 mod envs;
 mod prompt_parts;
 mod setup;
 mod transfer;
 mod update;
+pub use about::about;
+pub use backup::backup;
 pub use customize::{appearance, prompt, shell};
 pub use envs::envs;
 pub use setup::setup;
