@@ -3,6 +3,7 @@
 mod app;
 mod config;
 mod env;
+mod envtext;
 mod generate;
 mod installer;
 mod kit;

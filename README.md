@@ -80,6 +80,12 @@ In a terminal:
 
 - **Which file:** an existing `.env.local`, otherwise `.env`. New Node projects get `.env.local`. You can set another name on the Projects page.
 - **Running servers:** Vite restarts by itself. For `uvicorn ... --reload`, Tern updates the modified time of the app module (such as `main.py`), because uvicorn doesn't watch `.env`. The file's contents don't change. Other servers need a manual restart.
+- **Adding many at once:** choose **Add from**, then **Pasted lines** or **Another env file**. Tern reads:
+  - `KEY=value` lines, with or without `export`, `set`, `ENV` or `$env:`
+  - YAML: `KEY: value`, Kubernetes `name`/`value` lists, ConfigMaps and Secrets (decoded), and Docker Compose `environment`
+  - JSON: an object of names and values, or a list of `name`/`value` pairs
+
+  In a whole manifest, only its env sections are read. Values a manifest takes from elsewhere (`valueFrom`) aren't in it, so Tern lists those lines as unread.
 - **Exporting one env:** open the **More** menu (the three dots) beside the project's name and choose **Export to an env file**. The file is plain text. To export every project's envs, encrypted, use **Backup**.
 - **Changes made outside Tern:** Tern won't overwrite a file holding values it hasn't saved. You choose to save them or replace the file. **Restore previous file** brings back the last one it replaced.
 - **What encryption covers:** the vault uses Windows DPAPI, so it can't be read if it's copied to another PC or Windows account, and that includes you after a reinstall. Export your envs to keep a copy that can. It doesn't protect against programs running as you. The live env file in a project is plain text, because your apps have to read it, so keep it in `.gitignore`.

@@ -403,10 +403,14 @@ fn editor(app: &mut App, ui: &mut Ui, pal: &Palette) {
     let ui = &mut body;
 
     if let Some(text) = &mut d.paste {
-        let r = ui.add(egui::TextEdit::multiline(text).code_editor().hint_text("KEY=value, one per line").desired_rows(5).desired_width(f32::INFINITY).margin(vec2(8.0, 6.0)));
-        if std::mem::take(&mut d.focus_new) {
-            r.request_focus();
-        }
+        // A long paste scrolls, so the buttons below stay in view.
+        egui::ScrollArea::vertical().id_salt("env-paste").max_height((area.height() - 60.0).clamp(80.0, 260.0)).show(ui, |ui| {
+            let hint = "KEY=value lines, YAML (Kubernetes, Docker Compose) or JSON";
+            let r = ui.add(egui::TextEdit::multiline(text).code_editor().hint_text(hint).desired_rows(5).desired_width(f32::INFINITY).margin(vec2(8.0, 6.0)));
+            if std::mem::take(&mut d.focus_new) {
+                r.request_focus();
+            }
+        });
         let mut close = false;
         ui.horizontal(|ui| {
             if kit::button(ui, pal, Kind::Secondary, None, "Add these").clicked() {
@@ -448,9 +452,9 @@ fn editor(app: &mut App, ui: &mut Ui, pal: &Palette) {
         Some(Do::Export) => app.export_env(),
         Some(Do::Paste(t)) => {
             if t.trim().is_empty() {
-                app.toast(ToastKind::Info, "Paste some KEY=value lines first.");
-            } else {
-                app.merge_env_text(&t);
+                app.toast(ToastKind::Info, "Paste some variables first.");
+            } else if app.merge_env_text(&t) {
+                // Otherwise the text stays, to be fixed.
                 if let Some(d) = &mut app.env_draft {
                     d.paste = None;
                 }

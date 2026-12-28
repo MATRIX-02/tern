@@ -22,39 +22,45 @@ pub enum State {
 // ── Format ───────────────────────────────────────────────────────────────────
 
 /// Active variables, and the 1-based numbers of lines that aren't `KEY=value`, blank or a comment.
+/// Strict, because it decides whether a live file is safe to replace. `envtext::read` takes other formats.
 pub fn parse(text: &str) -> (Vec<Var>, Vec<usize>) {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    let re = RE.get_or_init(|| Regex::new(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*=(.*)$").unwrap());
     let lines: Vec<&str> = text.trim_start_matches('\u{feff}').lines().collect();
     let (mut vars, mut skipped) = (Vec::<Var>::new(), vec![]);
     let mut i = 0;
     while i < lines.len() {
-        let line = lines[i];
-        i += 1;
-        if line.trim().is_empty() || line.trim_start().starts_with('#') {
-            continue;
-        }
-        let Some(c) = re.captures(line) else {
+        if lines[i].trim().is_empty() || lines[i].trim_start().starts_with('#') {
+            i += 1;
+        } else if let Some(v) = entry(&lines, &mut i) {
+            upsert(&mut vars, v);
+        } else {
+            i += 1;
             skipped.push(i);
-            continue;
-        };
-        let mut value = c[2].trim().to_string();
-        // A quoted value may span lines. Without a closing quote anywhere, keep just this line.
-        if let Some(q) = value.chars().next().filter(|q| "\"'`".contains(*q)) {
-            if !closes(&value[1..], q) {
-                if let Some(n) = lines[i..].iter().position(|l| closes(l, q)) {
-                    for l in &lines[i..=i + n] {
-                        value.push('\n');
-                        value.push_str(l);
-                    }
-                    value.truncate(value.trim_end().len());
-                    i += n + 1;
-                }
-            }
         }
-        upsert(&mut vars, Var { key: c[1].into(), value });
     }
     (vars, skipped)
+}
+
+/// The `KEY=value` starting at line `i`, which moves past it. The value is kept as written, quotes included.
+pub fn entry(lines: &[&str], i: &mut usize) -> Option<Var> {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| Regex::new(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*=(.*)$").unwrap());
+    let c = re.captures(lines[*i])?;
+    *i += 1;
+    let mut value = c[2].trim().to_string();
+    // A quoted value may span lines. Without a closing quote anywhere, keep just this line.
+    if let Some(q) = value.chars().next().filter(|q| "\"'`".contains(*q)) {
+        if !closes(&value[1..], q) {
+            if let Some(n) = lines[*i..].iter().position(|l| closes(l, q)) {
+                for l in &lines[*i..=*i + n] {
+                    value.push('\n');
+                    value.push_str(l);
+                }
+                value.truncate(value.trim_end().len());
+                *i += n + 1;
+            }
+        }
+    }
+    Some(Var { key: c[1].into(), value })
 }
 
 fn closes(s: &str, quote: char) -> bool {

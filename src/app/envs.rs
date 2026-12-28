@@ -362,21 +362,29 @@ impl App {
 
     pub fn import_env_file(&mut self, file: &std::path::Path) {
         match std::fs::read(file) {
-            Ok(b) => self.merge_env_text(&String::from_utf8_lossy(&b)),
+            Ok(b) => {
+                self.merge_env_text(&String::from_utf8_lossy(&b));
+            }
             Err(e) => self.toast(ToastKind::Err, format!("Couldn't read {}: {e}", file.display())),
         }
     }
 
-    pub fn merge_env_text(&mut self, text: &str) {
-        let (vars, skipped) = env::parse(text);
+    /// False when there was nothing in it to add.
+    pub fn merge_env_text(&mut self, text: &str) -> bool {
+        let (vars, skipped) = crate::envtext::read(text);
         let n = vars.len();
+        if n == 0 {
+            self.toast(ToastKind::Info, "No variables found. Tern reads KEY=value lines, YAML and JSON.");
+            return false;
+        }
         if let Some(d) = &mut self.env_draft {
             d.merge(vars);
         }
         // The save bar shows that it worked; only problems need a message.
-        if n == 0 || !skipped.is_empty() {
+        if !skipped.is_empty() {
             self.toast(ToastKind::Info, format!("Added {n} variable{}.{}", if n == 1 { "" } else { "s" }, skipped_note(&skipped)));
         }
+        true
     }
 
     /// Write the variables on screen, saved or not, to a plain env file of the person's choosing.
